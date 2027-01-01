@@ -15,6 +15,7 @@ from .protocol.errors import EurekaError, EurekaOutcomeUnknownError
 from .protocol.status import WATER_SHORTAGE, Status
 
 _LOGGER = logging.getLogger(__name__)
+_TIMING = logging.getLogger("custom_components.eureka_robot.timing")
 STATION_ACTIONS = {"wash", "stop_washing", "station_clean", "empty", "dry", "stop_drying"}
 RECHECK_INTERVAL = 2
 RECHECK_ATTEMPTS = 15
@@ -169,6 +170,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                     self.async_set_updated_data(after)
                     if j12_mode:
                         reported = after.mop_mode
+                        _TIMING.debug("J12 mode requested=%d reported=%s", CLEAN_MODES[value], reported)
                         if reported == CLEAN_MODES[value]:
                             return True
                     elif _observed_transition(action, value, before, after):

@@ -80,7 +80,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_j15_keeps_ack_and_refresh_path(self):
         self.coordinator.client.j12 = False
-        self.coordinator.client.transport.single_write = False
+        self.coordinator.client.transport.j12 = False
         self.coordinator._settings_updated = self.coordinator._wash_updated = time.monotonic()
         self.ack = build_frame(bytes.fromhex("aa 01 58 00"))
         self.replies = [status(1)]

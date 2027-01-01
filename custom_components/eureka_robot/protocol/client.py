@@ -13,7 +13,7 @@ class EurekaClient:
     def __init__(self, host: str, *, j12=False) -> None:
         self.j12 = j12
         self.selection = None
-        self.transport = Transport(host, single_write=j12)
+        self.transport = Transport(host, j12=j12)
         self._lock = asyncio.Lock()
 
     async def status(self) -> Status:
