@@ -165,3 +165,16 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         await self.coordinator.clean_rooms([7], 1)
         self.assertEqual(self.requests, [0x28, 1, 3, 1])
         self.assertEqual(self.writes, [3])
+
+    async def test_concurrent_room_launches_send_one_write_without_ack(self):
+        rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
+        self.replies = [rooms, status(1), status(1, work=5, task=1)]
+        first = asyncio.create_task(self.coordinator.clean_rooms([7], 1))
+        await asyncio.wait_for(self.sent.wait(), 3)
+        with self.assertRaisesRegex(HomeAssistantError, "command in progress"):
+            await self.coordinator.clean_rooms([7], 1)
+        with self.assertRaisesRegex(HomeAssistantError, "command in progress"):
+            await self.coordinator.command("start")
+        await first
+        self.assertEqual(self.writes, [3])
+        self.assertEqual(self.coordinator.data.activity, "cleaning")

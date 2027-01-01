@@ -277,6 +277,11 @@ class EurekaRobotFullCard extends HTMLElement {
     if(rooms && Object.keys(rooms).length) {
       const section=root.querySelector('[data-panel="rooms"]');section.hidden=false;
       for(const id of [...this._rooms]) if(!(id in rooms))this._rooms.delete(id);
+      const appSelection=entity('selected_rooms');
+      if(appSelection) {
+        const selected=known(appSelection)?appSelection.state:'Unavailable';
+        section.querySelector('.helper').textContent=`Eureka app selection: ${selected}. Choose rooms below for the next job. The robot’s current room is unknown.`;
+      }
       section.querySelector('.panel-status>span').textContent=this._rooms.size?`${this._rooms.size} selected`:'Select rooms';
       for(const [id,name] of Object.entries(rooms)) {
         const b=addButton(section.querySelector('.room-chips'),name,()=>{this._rooms.has(id)?this._rooms.delete(id):this._rooms.add(id);this.render();},{action:`room-${id}`,enabled:this._rooms.size<10 || this._rooms.has(id)});
