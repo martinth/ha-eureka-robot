@@ -31,6 +31,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         )
         self.client = client
         self._write_lock = asyncio.Lock()
+        self._mode_poll_lock = asyncio.Lock()
         self.failures = 0
         self.rooms = {}
         self.selected_room = None
@@ -44,6 +45,12 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         self.app_room_names = {int(k): v for k, v in labels.items()}
 
     async def _async_update_data(self):
+        if self.client.j12:
+            async with self._mode_poll_lock:
+                return await self._poll()
+        return await self._poll()
+
+    async def _poll(self):
         try:
             status = await self.client.status()
         except EurekaError as err:
@@ -90,8 +97,21 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             if self._write_lock.locked():
                 raise ServiceValidationError("J12 command in progress")
             async with self._write_lock:
+                if action == "mode":
+                    async with self._mode_poll_lock:
+                        return await self._set_j12_mode(value)
                 return await self._command(action, value)
         return await self._command(action, value)
+
+    async def _set_j12_mode(self, value):
+        """Keep polls out of the write/readback sequence on the single-client port."""
+        try:
+            await self.client.command("mode", value)
+        except EurekaOutcomeUnknownError as err:
+            _LOGGER.debug("J12 mode acknowledgement uncertain; checking status: %s", err)
+        except EurekaError as err:
+            raise HomeAssistantError(str(err)) from err
+        await self._confirm_outcome("mode", value, self.data)
 
     async def _command(self, action, value):
         if self.client.j12 and action not in {"mode", "fan", "water", "start", "resume", "pause", "stop", "dock"}:
@@ -126,19 +146,18 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         except EurekaError as err:
             await self.async_request_refresh()
             raise HomeAssistantError(str(err)) from err
-        if self.client.j12 and action == "mode":
-            if not await self._confirm_outcome(action, value, before):
-                raise HomeAssistantError("J12 did not confirm the requested mode")
-            return
         await self.async_request_refresh()
 
     async def _confirm_outcome(self, action, value, before):
         """Read back a changed target state; never resend an uncertain command."""
+        j12_mode = self.client.j12 and action == "mode"
+        delays = (0.4, 1, 1.5, 2) if j12_mode else (0, 1, 1)
+        reported = None
         try:
             async with asyncio.timeout(8):
-                for attempt in range(3):
-                    if attempt:
-                        await asyncio.sleep(1)
+                for delay in delays:
+                    if delay:
+                        await asyncio.sleep(delay)
                     try:
                         after = await self.client.status()
                     except EurekaError:
@@ -148,8 +167,9 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                         seconds=3 if after.active or after.has_task else 10
                     )
                     self.async_set_updated_data(after)
-                    if self.client.j12 and action == "mode":
-                        if after.mop_mode == CLEAN_MODES[value]:
+                    if j12_mode:
+                        reported = after.mop_mode
+                        if reported == CLEAN_MODES[value]:
                             return True
                     elif _observed_transition(action, value, before, after):
                         _LOGGER.debug(
@@ -159,6 +179,11 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                         return True
         except TimeoutError:
             pass
+        if j12_mode:
+            current = next((name for name, code in CLEAN_MODES.items() if code == reported), None)
+            detail = (f"Robot still reports {current.replace('_', ' ')}."
+                      if current else "No valid mode readback. Check the robot before retrying.")
+            raise HomeAssistantError(f"Could not confirm {value.replace('_', ' ')}. {detail}")
         _LOGGER.debug(
             "Command %s could not be verified after missing acknowledgement", action
         )
