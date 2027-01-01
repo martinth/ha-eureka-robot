@@ -28,6 +28,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 "clean_time",
                 "robot_fault",
                 "station_fault",
+                *(("selected_rooms",) if entry.runtime_data.client.j12 else ()),
             )
         ]
     )
@@ -64,6 +65,12 @@ class EurekaSensor(EurekaEntity, SensorEntity):
     @property
     def native_value(self):
         status = self.coordinator.data
+        if self.key == "selected_rooms":
+            selection = self.coordinator.client.selection
+            if selection is None or not self.coordinator.rooms:
+                return None
+            names = self.coordinator.room_names()
+            return (" → ".join(names[i] for i in selection) or "None")[:255]
         if self.key == "battery":
             return status.battery
         if self.key == "status":

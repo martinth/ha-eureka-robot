@@ -18,15 +18,16 @@
       "manual": {
         "title": "Conexión local",
         "data": {
+          "model": "Modelo del robot",
           "host": "IP o nombre de host"
         }
       },
       "choose_device": {
         "title": "Seleccionar aspiradora",
-        "description": "Una respuesta B8 confirma el protocolo, no el modelo. Confirma que el dispositivo seleccionado es tu Eureka J15 Pro Ultra.",
+        "description": "Comprueba el modelo del robot antes de continuar.",
         "data": {
           "host": "Dispositivo encontrado",
-          "confirm_model": "Confirmo que es mi Eureka J15 Pro Ultra"
+          "model": "Modelo del robot"
         }
       },
       "no_devices": {
@@ -48,11 +49,15 @@
       "scan_progress": {
         "title": "Buscando aspiradora"
       },
+      "room_names": {
+        "title": "Nombres locales de habitaciones",
+        "description": "Asigna nombres solo a los identificadores conocidos del mapa actual."
+      },
       "discovery_confirm": {
         "title": "Robot Eureka encontrado",
-        "description": "Se encontró un robot Eureka en {host}. Solo se ha probado con la J15 Pro Ultra; confirma el modelo para añadirlo.",
+        "description": "Selecciona el modelo del robot en {host}.",
         "data": {
-          "confirm_model": "Es una Eureka J15 Pro Ultra"
+          "model": "Modelo del robot"
         }
       }
     },
@@ -75,6 +80,7 @@
   },
   "entity": {
     "sensor": {
+      "selected_rooms": {"name": "Habitaciones seleccionadas"},
       "battery": {
         "name": "Batería"
       },
@@ -275,7 +281,9 @@
     }
   },
   "options": {
+    "abort": {"no_rooms": "Habitaciones no disponibles. Vuelve a intentarlo después de la actualización."},
     "step": {
+      "room_names": {"title": "Nombres locales de habitaciones"},
       "init": {
         "title": "Mapa en la nube (experimental)",
         "description": "Muestra el mapa en vivo desde la nube de Eureka; el control del robot sigue siendo local. El mapa en la nube está {state}.",

@@ -1,6 +1,8 @@
 # Eureka Robot (Local)
 
-[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=yusniel2010&repository=ha-eureka-robot&category=integration)
+**Experimental J12 Ultra fork.** Add `https://github.com/martinth/ha-eureka-robot` as a custom integration repository in Marketplace. Install only one copy of `eureka_robot`. Select the exact model and enter optional local room labels during setup. Existing entries retain the J15 profile.
+
+Verify room assignments before automating and after remapping. Fan, water and general vacuum controls are experimental. Cloud maps, station commands and preference writes are excluded on J12. The upstream instructions below describe the J15.
 [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=eureka_robot)
 
 Control and monitor a **Eureka J15 Pro Ultra** from Home Assistant **over your local network**: no Eureka account, no cloud, no token. Includes a dashboard card.

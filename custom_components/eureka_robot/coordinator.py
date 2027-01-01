@@ -30,6 +30,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             update_interval=timedelta(seconds=10),
         )
         self.client = client
+        self._write_lock = asyncio.Lock()
         self.failures = 0
         self.rooms = {}
         self.selected_room = None
@@ -39,7 +40,8 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         self.drying_program = None
         self.mop_wash = None
         self.cloud = None
-        self.app_room_names = {}
+        labels = entry.options.get("room_names", entry.data.get("room_names", {}))
+        self.app_room_names = {int(k): v for k, v in labels.items()}
 
     async def _async_update_data(self):
         try:
@@ -50,7 +52,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                 raise UpdateFailed(str(err)) from err
             return self.data
         self.failures = 0
-        if status.auto_drying is not None and time.monotonic() - self._settings_updated >= 60:
+        if not self.client.j12 and status.auto_drying is not None and time.monotonic() - self._settings_updated >= 60:
             self._settings_updated = time.monotonic()
             try:
                 value = await self.client.drying_program()
@@ -58,7 +60,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             except EurekaError:
                 self.drying_program = None
                 _LOGGER.debug("Optional drying settings query unavailable")
-        if time.monotonic() - self._wash_updated >= 60:
+        if not self.client.j12 and time.monotonic() - self._wash_updated >= 60:
             self._wash_updated = time.monotonic()
             try:
                 value = await self.client.mop_wash()
@@ -71,7 +73,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             and self.data.has_task is True
             and status.has_task is False
         )
-        if time.monotonic() - self._rooms_updated >= 600 or finished:
+        if time.monotonic() - self._rooms_updated >= (60 if self.client.j12 else 600) or finished:
             self._rooms_updated = time.monotonic()
             try:
                 self.rooms = await self.client.rooms()
@@ -84,6 +86,16 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         return status
 
     async def command(self, action, value=None):
+        if self.client.j12:
+            if self._write_lock.locked():
+                raise ServiceValidationError("J12 command in progress")
+            async with self._write_lock:
+                return await self._command(action, value)
+        return await self._command(action, value)
+
+    async def _command(self, action, value):
+        if self.client.j12 and action not in {"mode", "fan", "water", "start", "resume", "pause", "stop", "dock"}:
+            raise ServiceValidationError("Unsupported J12 command")
         if action in STATION_ACTIONS and self.data.activity != "docked":
             raise ServiceValidationError("Robot must be on the station")
         if action in {"volume", "carpet_boost", "auto_empty_frequency", "tray_clean_frequency", "auto_drying", "smart_auto_empty"} and getattr(self.data, action) is None:
@@ -114,6 +126,10 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         except EurekaError as err:
             await self.async_request_refresh()
             raise HomeAssistantError(str(err)) from err
+        if self.client.j12 and action == "mode":
+            if not await self._confirm_outcome(action, value, before):
+                raise HomeAssistantError("J12 did not confirm the requested mode")
+            return
         await self.async_request_refresh()
 
     async def _confirm_outcome(self, action, value, before):
@@ -132,7 +148,10 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                         seconds=3 if after.active or after.has_task else 10
                     )
                     self.async_set_updated_data(after)
-                    if _observed_transition(action, value, before, after):
+                    if self.client.j12 and action == "mode":
+                        if after.mop_mode == CLEAN_MODES[value]:
+                            return True
+                    elif _observed_transition(action, value, before, after):
                         _LOGGER.debug(
                             "Command %s verified by status transition after missing acknowledgement",
                             action,
@@ -201,6 +220,22 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         }
 
     async def clean_rooms(self, rooms, repeats):
+        if self.client.j12:
+            if self._write_lock.locked():
+                raise ServiceValidationError("J12 command in progress")
+            async with self._write_lock:
+                return await self._clean_rooms(rooms, repeats)
+        return await self._clean_rooms(rooms, repeats)
+
+    async def _clean_rooms(self, rooms, repeats):
+        if self.client.j12:
+            try:
+                self.rooms = await self.client.rooms()
+                self.async_set_updated_data(await self.client.status())
+            except EurekaError as err:
+                raise HomeAssistantError("Cannot verify J12 rooms and state") from err
+            if self.data.has_task is not False or self.data.work_status not in (2, 4, 7, 10, 18) or self.data.station_status not in (0, 1, 4, 5, 7, 8):
+                raise ServiceValidationError("J12 is busy or its task state is unknown")
         if not self.rooms or any(room not in self.rooms for room in rooms):
             raise ServiceValidationError("Select rooms from the current local room list")
         status = self.data
@@ -211,6 +246,15 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             await self.client.clean_rooms(
                 rooms, repeats, mode=status.mop_mode, fan=status.fan, water=water
             )
+            if self.client.j12:
+                if not await self._confirm_outcome("rooms", None, status):
+                    raise HomeAssistantError("J12 room start unconfirmed; check robot before retrying")
+                return
+        except EurekaOutcomeUnknownError as err:
+            if self.client.j12 and await self._confirm_outcome("rooms", None, status):
+                return
+            await self.async_request_refresh()
+            raise HomeAssistantError(str(err)) from err
         except EurekaError as err:
             await self.async_request_refresh()
             raise HomeAssistantError(str(err)) from err
@@ -235,6 +279,8 @@ def _observed_transition(action, value, before, after):
         return False
 
     def target(status):
+        if action == "rooms":
+            return status.has_task is True or status.work_status == 5 or status.station_status in (2, 3)
         if action == "wash":
             return status.station_status == 3 or status.work_status in (13, 14)
         if action == "stop_washing":

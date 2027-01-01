@@ -3,7 +3,10 @@
 import ipaddress
 import re
 
-import voluptuous as vol
+try:
+    import probatio as vol
+except ImportError:  # Older Home Assistant releases
+    import voluptuous as vol
 from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
@@ -29,14 +32,14 @@ from .cloud import (
     DEFAULT_BROKER,
     validate_certificate,
 )
-from .const import DOMAIN
+from .const import DOMAIN, J12, J15
 from .protocol.client import EurekaClient
 from .protocol.cloud_login import CloudAuthError, CloudError, CloudUnreachable, login
 from .protocol.discovery import discover_networks, networks_from_adapters, parse_network
 from .protocol.errors import EurekaError
 from .util import is_mac, mac_for_host
 
-TITLE = "Eureka J15 Pro Ultra"
+MODEL = vol.In([J15, "J15 Evo Ultra", J12])
 
 
 def normalize_host(value: str) -> str:
@@ -70,6 +73,7 @@ class EurekaConfigFlow(ConfigFlow, domain=DOMAIN):
         self._scan_network = ""
         self._scan_networks = []
         self._discovered_host = ""
+        self._room_ids = []
 
     async def _unique_id_for(self, host):
         """MAC when the ARP cache knows it (stable across IP changes), else host."""
@@ -92,14 +96,10 @@ class EurekaConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_discovery_confirm(self, user_input=None):
         errors = {}
         if user_input is not None:
-            if user_input.get("confirm_model"):
-                return self.async_create_entry(
-                    title=TITLE, data={CONF_HOST: self._discovered_host}
-                )
-            errors["base"] = "confirm_model"
+            return await self._add_robot(self._discovered_host, user_input["model"])
         return self.async_show_form(
             step_id="discovery_confirm",
-            data_schema=vol.Schema({vol.Required("confirm_model", default=False): bool}),
+            data_schema=vol.Schema({vol.Required("model"): MODEL}),
             description_placeholders={"host": self._discovered_host},
             errors=errors,
         )
@@ -170,13 +170,11 @@ class EurekaConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_choose_device(self, user_input=None):
         errors = {}
         if user_input:
-            if not user_input.get("confirm_model"):
-                errors["base"] = "confirm_model"
-            elif user_input.get(CONF_HOST) not in self._candidates:
+            if user_input.get(CONF_HOST) not in self._candidates:
                 errors["base"] = "cannot_connect"
             else:
-                result = await self._form("user", {CONF_HOST: user_input[CONF_HOST]})
-                if result["type"] != "form":
+                result = await self._form("user", user_input)
+                if result.get("step_id") != "user":
                     return result
                 errors = result.get("errors", {})
         return self.async_show_form(
@@ -184,7 +182,7 @@ class EurekaConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_HOST): vol.In(self._candidates),
-                    vol.Required("confirm_model", default=False): bool,
+                    vol.Required("model"): MODEL,
                 }
             ),
             errors=errors,
@@ -228,12 +226,39 @@ class EurekaConfigFlow(ConfigFlow, domain=DOMAIN):
                         )
                     await self.async_set_unique_id(unique_id)
                     self._abort_if_unique_id_configured(updates={CONF_HOST: host})
-                    return self.async_create_entry(title=TITLE, data={CONF_HOST: host})
+                    return await self._add_robot(host, user_input["model"])
         default = entry.data[CONF_HOST] if entry else ""
+        fields = {vol.Required(CONF_HOST, default=default): str}
+        if not entry:
+            fields[vol.Required("model")] = MODEL
         return self.async_show_form(
             step_id=step_id,
-            data_schema=vol.Schema({vol.Required(CONF_HOST, default=default): str}),
+            data_schema=vol.Schema(fields),
             errors=errors,
+        )
+
+    async def _add_robot(self, host, model):
+        if model == J12:
+            self._discovered_host = host
+            try:
+                self._room_ids = list(await EurekaClient(host).rooms())
+            except EurekaError:
+                self._room_ids = []
+            if self._room_ids:
+                return await self.async_step_room_names()
+        return self.async_create_entry(title=f"Eureka {model}", data={CONF_HOST: host, "model": model})
+
+    async def async_step_room_names(self, user_input=None):
+        if user_input is None:
+            return self.async_show_form(
+                step_id="room_names",
+                data_schema=vol.Schema({vol.Optional(f"Room {i}"): str for i in self._room_ids}),
+            )
+        names = {str(i): name for i in self._room_ids
+                 if (name := user_input.get(f"Room {i}", "").strip())}
+        return self.async_create_entry(
+            title=f"Eureka {J12}",
+            data={CONF_HOST: self._discovered_host, "model": J12, "room_names": names},
         )
 
     async def async_step_user(self, user_input=None):
@@ -249,6 +274,20 @@ class EurekaOptionsFlow(OptionsFlow):
     """Experimental cloud map; local control never depends on it."""
 
     async def async_step_init(self, user_input=None):
+        if self.config_entry.data.get("model") == J12:
+            coordinator = self.config_entry.runtime_data
+            if user_input is not None:
+                names = {key.split()[-1]: name.strip() for key, name in user_input.items() if name.strip()}
+                return self.async_create_entry(title="", data={"room_names": names})
+            if not coordinator.rooms:
+                return self.async_abort(reason="no_rooms")
+            return self.async_show_form(
+                step_id="room_names",
+                data_schema=vol.Schema({
+                    vol.Optional(f"Room {i}", default=coordinator.app_room_names.get(i, "")): str
+                    for i in coordinator.rooms
+                }),
+            )
         enabled = bool(self.config_entry.options.get(CONF_CLOUD_MAP))
         menu = ["sign_in", "certificate"] + (["disable"] if enabled else [])
         return self.async_show_menu(
@@ -256,6 +295,9 @@ class EurekaOptionsFlow(OptionsFlow):
             menu_options=menu,
             description_placeholders={"state": "on" if enabled else "off"},
         )
+
+    async def async_step_room_names(self, user_input=None):
+        return await self.async_step_init(user_input)
 
     async def async_step_sign_in(self, user_input=None):
         """Log in once to fetch the certificate. The password is never stored."""

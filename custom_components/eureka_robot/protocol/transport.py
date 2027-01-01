@@ -21,6 +21,7 @@ class Transport:
         connect_timeout: float | None = None,
         retry_connect_failures: bool = True,
         accept_status_notify: bool = False,
+        single_write: bool = False,
     ) -> None:
         self.host = host
         self.port = port
@@ -29,10 +30,12 @@ class Transport:
         self.connect_timeout = timeout if connect_timeout is None else connect_timeout
         self.retry_connect_failures = retry_connect_failures
         self.accept_status_notify = accept_status_notify
+        self.single_write = single_write
 
     async def request(self, frame: bytes) -> bytes:
         last_error = None
-        for attempt in range(self.attempts):
+        attempts = 1 if frame[9] == 2 and self.single_write else self.attempts
+        for attempt in range(attempts):
             writer = None
             sent = False
             received_bytes = 0
@@ -85,7 +88,7 @@ class Transport:
             # A reset before any reply means the robot refused the connection
             # (busy slot) without executing the command, so it is safe to retry.
             refused = last_error == "ConnectionResetError" and received_bytes == 0
-            if sent and frame[9] == 2 and not refused:
+            if sent and frame[9] == 2 and (not refused or self.single_write):
                 raise EurekaOutcomeUnknownError(
                     "Command outcome is unknown; "
                     f"{last_error}; received={received_bytes} bytes, valid_frames={received_frames}. "
@@ -93,6 +96,6 @@ class Transport:
                 )
             if not sent and not self.retry_connect_failures:
                 break
-            if attempt < self.attempts - 1:
+            if attempt < attempts - 1:
                 await asyncio.sleep(random.uniform(0.3, 0.8))
         raise EurekaConnectionError(f"No response from robot ({last_error})")

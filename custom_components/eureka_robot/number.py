@@ -3,6 +3,8 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from .entity import EurekaEntity
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    if entry.runtime_data.client.j12:
+        return
     async_add_entities([EurekaVoiceVolume(entry.runtime_data, entry, "voice_volume")])
 
 class EurekaVoiceVolume(EurekaEntity, NumberEntity):

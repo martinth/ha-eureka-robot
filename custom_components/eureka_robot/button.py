@@ -21,7 +21,8 @@ PARALLEL_UPDATES = 1
 
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(
-        [EurekaStationButton(entry.runtime_data, entry, key) for key in ACTIONS]
+        [EurekaStationButton(entry.runtime_data, entry, key) for key in ACTIONS
+         if not entry.runtime_data.client.j12]
         + [EurekaRoomButton(entry.runtime_data, entry, "clean_room")]
     )
 

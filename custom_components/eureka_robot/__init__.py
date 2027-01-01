@@ -4,7 +4,10 @@ import logging
 import os
 from pathlib import Path
 
-import voluptuous as vol
+try:
+    import probatio as vol
+except ImportError:  # Older Home Assistant releases
+    import voluptuous as vol
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
@@ -26,7 +29,7 @@ from .cloud import (
     certificate_path,
     write_certificate,
 )
-from .const import DOMAIN, PLATFORMS
+from .const import DOMAIN, J12, PLATFORMS
 from .coordinator import EurekaCoordinator
 from .frontend import CARD_PATH, CARD_URL, async_register_card_resource
 from .protocol.client import EurekaClient
@@ -66,11 +69,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    coordinator = EurekaCoordinator(hass, entry, EurekaClient(entry.data[CONF_HOST]))
+    client = EurekaClient(entry.data[CONF_HOST], j12=entry.data.get("model") == J12)
+    coordinator = EurekaCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
     await _async_migrate_unique_id_to_mac(hass, entry)
     entry.runtime_data = coordinator
-    await _async_start_cloud_map(hass, entry, coordinator)
+    if not client.j12:
+        await _async_start_cloud_map(hass, entry, coordinator)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True

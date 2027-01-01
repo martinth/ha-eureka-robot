@@ -69,7 +69,8 @@ def command_frame(action: str, value=None) -> bytes:
 
 
 def clean_rooms_frame(
-    rooms: list[int], repeats: int = 1, *, mode: int = 0, fan: int = 0, water: int = 0
+    rooms: list[int], repeats: int = 1, *, mode: int = 0, fan: int = 0, water: int = 0,
+    j12: bool = False,
 ) -> bytes:
     if (
         not isinstance(rooms, list)
@@ -87,7 +88,7 @@ def clean_rooms_frame(
     ):
         raise EurekaCommandError("Invalid room cleaning parameters")
     # Same ten-record padding used by the official panel, including inactive rooms.
-    body = bytearray((0xAA, 1, 3, 10))
+    body = bytearray((0xAA, 1, 3, len(rooms) if j12 else 10))
     for room in rooms:
         body.extend((room, repeats, mode, 0, fan, water, 0, 0, 0, 0))
     body.extend(bytes((10 - len(rooms)) * 10))

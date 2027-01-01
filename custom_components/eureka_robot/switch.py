@@ -5,6 +5,8 @@ from .entity import EurekaEntity
 KEYS = ("carpet_boost", "auto_drying", "smart_auto_empty")
 
 async def async_setup_entry(hass, entry, async_add_entities):
+    if entry.runtime_data.client.j12:
+        return
     async_add_entities([EurekaPreferenceSwitch(entry.runtime_data, entry, key) for key in KEYS])
 
 class EurekaPreferenceSwitch(EurekaEntity, SwitchEntity):

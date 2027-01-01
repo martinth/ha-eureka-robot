@@ -18,15 +18,16 @@
       "manual": {
         "title": "Local connection",
         "data": {
+          "model": "Robot model",
           "host": "IP address or hostname"
         }
       },
       "choose_device": {
         "title": "Select vacuum",
-        "description": "A B8 response confirms protocol compatibility, not the model. Confirm that the selected device is your Eureka J15 Pro Ultra.",
+        "description": "Check the model on the robot before continuing.",
         "data": {
           "host": "Discovered device",
-          "confirm_model": "I confirm this is my Eureka J15 Pro Ultra"
+          "model": "Robot model"
         }
       },
       "no_devices": {
@@ -48,11 +49,15 @@
       "scan_progress": {
         "title": "Searching for vacuum"
       },
+      "room_names": {
+        "title": "Local room names",
+        "description": "Optional: label known room IDs for the current map. Leave uncertain IDs blank."
+      },
       "discovery_confirm": {
         "title": "Eureka robot found",
-        "description": "An Eureka robot was found at {host}. Only the J15 Pro Ultra has been tested; confirm the model to add it.",
+        "description": "Select the model of the robot at {host}.",
         "data": {
-          "confirm_model": "This is an Eureka J15 Pro Ultra"
+          "model": "Robot model"
         }
       }
     },
@@ -75,6 +80,7 @@
   },
   "entity": {
     "sensor": {
+      "selected_rooms": {"name": "Selected rooms"},
       "battery": {
         "name": "Battery"
       },
@@ -275,7 +281,9 @@
     }
   },
   "options": {
+    "abort": {"no_rooms": "Room list unavailable. Try again after the next refresh."},
     "step": {
+      "room_names": {"title": "Local room names"},
       "init": {
         "title": "Cloud map (experimental)",
         "description": "Shows the live map from the Eureka cloud; robot control stays local. Cloud map is currently {state}.",

@@ -20,7 +20,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
             for key in ("clean_mode", "water_level")
         ]
         + [EurekaRoomSelect(entry.runtime_data, entry, "room")]
-        + [EurekaPreferenceSelect(entry.runtime_data, entry, key) for key in PREFERENCES]
+        + [EurekaPreferenceSelect(entry.runtime_data, entry, key) for key in PREFERENCES
+           if not entry.runtime_data.client.j12]
     )
 
 
