@@ -75,10 +75,19 @@ def command_frame(action: str, value=None, *, j12=False) -> bytes:
     return build_frame(body)
 
 
-def clean_rooms_frame(
-    rooms: list[int], repeats: int = 1, *, mode: int = 0, fan: int = 0, water: int = 0,
-    j12: bool = False,
-) -> bytes:
+def room_order_frame(map_id, rooms, *, mode, fan, water):
+    """J12 saved order has explicit ranks and no padding."""
+    if type(map_id) is not int or not 1 <= map_id <= 255 or not isinstance(rooms, list):
+        raise EurekaCommandError("Invalid map or room order")
+    if rooms:
+        _validate_rooms(rooms, 1, mode, fan, water)
+    body = bytearray((0xAA, 1, 0x2B, map_id, len(rooms)))
+    for rank, room in enumerate(rooms, 1):
+        body.extend((room, 1, mode, 0, fan, water, rank, 0, 0, 0))
+    return build_frame(body)
+
+
+def _validate_rooms(rooms, repeats, mode, fan, water):
     if (
         not isinstance(rooms, list)
         or not 1 <= len(rooms) <= 10
@@ -94,6 +103,13 @@ def clean_rooms_frame(
         or not (0 <= water <= 3 or 1 <= water <= 30)
     ):
         raise EurekaCommandError("Invalid room cleaning parameters")
+
+
+def clean_rooms_frame(
+    rooms: list[int], repeats: int = 1, *, mode: int = 0, fan: int = 0, water: int = 0,
+    j12: bool = False,
+) -> bytes:
+    _validate_rooms(rooms, repeats, mode, fan, water)
     # Same ten-record padding used by the official panel, including inactive rooms.
     body = bytearray((0xAA, 1, 3, len(rooms) if j12 else 10))
     for room in rooms:

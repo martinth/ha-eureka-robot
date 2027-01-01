@@ -116,3 +116,9 @@ class EurekaVacuum(EurekaEntity, StateVacuumEntity):
 
     async def async_clean_rooms(self, rooms, repeats=1):
         await self.coordinator.clean_rooms(rooms, repeats)
+
+    async def async_set_room_order(self, rooms):
+        await self.coordinator.set_room_order(rooms)
+
+    async def async_clean_rooms_in_order(self, rooms, repeats=1, restore_order=True):
+        await self.coordinator.set_room_order(rooms, repeats=repeats, restore_order=restore_order)

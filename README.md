@@ -87,6 +87,24 @@ data:
   repeats: 1
 ```
 
+### J12 Ultra: room order
+
+Start with the J12 docked and idle. Use unique IDs from the vacuum's `rooms` attribute.
+
+```yaml
+action: eureka_robot.clean_rooms_in_order
+target:
+  entity_id: vacuum.eureka_j12_ultra
+data:
+  rooms: [9, 7]
+  repeats: 1
+  restore_order: true
+```
+
+This verifies the saved sequence before sending one start command. The action returns after startup confirmation. Once docked with no task, Home Assistant restores the previous order by default, even after a restart. It skips restoration if the active map, room IDs or saved order changed. Set `restore_order: false` to keep the new sequence. The robot controls the actual route.
+
+For separate steps, use `eureka_robot.set_room_order` with just `rooms` to save the sequence without starting (`rooms: []` clears it). Then call `eureka_robot.clean_rooms` with the desired rooms and optional `repeats`. That action leaves the saved order unchanged.
+
 ## Rooms
 
 The robot only reports room numbers locally, so rooms start as `Room 1`, `Room 2`, and so on. If you enabled the **Live map** below and signed in with your Eureka account, rooms take the names you gave them in the Eureka app automatically. Otherwise, or if you prefer your own names, map them to your Home Assistant areas once (areas take priority over app names):
@@ -276,6 +294,12 @@ data:
   rooms: [3, 7]
   repeats: 1
 ```
+
+### J12 Ultra: orden de limpieza
+
+Con el J12 en reposo en la base, usa `eureka_robot.set_room_order` con `rooms` para guardar el orden sin iniciar la limpieza (`rooms: []` lo borra). `eureka_robot.clean_rooms` inicia la limpieza sin cambiar el orden.
+
+`eureka_robot.clean_rooms_in_order` guarda y verifica el orden antes de iniciar la limpieza. Acepta `rooms`, `repeats` y `restore_order` (por defecto `true`). Al volver a la base se restaura el orden anterior salvo si han cambiado el mapa, los IDs o el orden guardado. Usa `restore_order: false` para conservar el nuevo orden.
 
 ## Habitaciones
 

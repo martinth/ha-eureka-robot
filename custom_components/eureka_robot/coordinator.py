@@ -7,11 +7,13 @@ from datetime import timedelta
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
 from .protocol.commands import CLEAN_MODES, FAN_LEVELS, DRYING_PROGRAMS, J12_WASH_PRESETS, MOP_WASH_AREAS
-from .protocol.errors import EurekaError, EurekaOutcomeUnknownError
+from .protocol.commands import clean_rooms_frame, room_order_frame
+from .protocol.errors import EurekaCommandError, EurekaError, EurekaOutcomeUnknownError
 from .protocol.status import WATER_SHORTAGE, Status
 
 _LOGGER = logging.getLogger(__name__)
@@ -20,6 +22,21 @@ STATION_ACTIONS = {"wash", "stop_washing", "station_clean", "empty", "dry", "sto
 J12_SETTINGS = {"mode": ("mop_mode", CLEAN_MODES), "fan": ("fan", FAN_LEVELS), "water": ("water", None)}
 RECHECK_INTERVAL = 2
 RECHECK_ATTEMPTS = 15
+
+
+def order_store(hass, entry):
+    return Store(hass, 1, f"{DOMAIN}.order.{entry.entry_id}", atomic_writes=True)
+
+
+def _order_ready(status):
+    return (status.work_status in (2, 4, 18) and status.has_task is False
+            and status.station_status in (0, 1, 4, 5, 7, 8)
+            and not status.robot_fault and not status.station_fault)
+
+
+def _room_settings(status):
+    water = status.water - 100 if status.water >= 100 else status.water
+    return dict(mode=status.mop_mode, fan=status.fan, water=water)
 
 
 class EurekaCoordinator(DataUpdateCoordinator[Status]):
@@ -32,7 +49,11 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             update_interval=timedelta(seconds=10),
         )
         self.client = client
+        self.pending_order = None
+        if client.j12:
+            self.order_store = order_store(hass, entry)
         self._write_lock = asyncio.Lock()
+        self._room_interrupt = None
         self._poll_lock = asyncio.Lock()
         self.failures = 0
         self.rooms = {}
@@ -61,6 +82,11 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                 raise UpdateFailed(str(err)) from err
             return self.data
         self.failures = 0
+        if self.pending_order and not self.pending_order.get("rejected") and _order_ready(status):
+            try:
+                await self._restore_order()
+            except (EurekaError, HomeAssistantError) as err:
+                _LOGGER.warning("J12 room order restoration incomplete: %s", err)
         if not self.client.j12 and status.auto_drying is not None and time.monotonic() - self._settings_updated >= 60:
             self._settings_updated = time.monotonic()
             try:
@@ -100,7 +126,9 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             if action not in J12_SETTINGS and action not in {"mop_wash_mode", "start", "resume", "pause", "stop", "dock"}:
                 raise ServiceValidationError("Unsupported J12 command")
             if self._write_lock.locked():
-                raise ServiceValidationError("J12 command in progress")
+                if action not in ("stop", "dock", "pause") or self._room_interrupt is None or self._room_interrupt.is_set():
+                    raise ServiceValidationError("J12 command in progress")
+                self._room_interrupt.set()
             async with self._write_lock, self._poll_lock:
                 if action == "mop_wash_mode":
                     if self.mop_wash is None or value not in J12_WASH_PRESETS.values():
@@ -168,12 +196,20 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         if setting:
             field, codes = setting
             expected = codes[value] if codes else value
-        delays = (0.4, 1, 1.5, 2) if self.client.j12 else (0, 1, 1)
+        delays = [0.4, 1, 1.5, 2] if self.client.j12 else [0, 1, 1]
+        relocating = False
         reported = None
         try:
-            async with asyncio.timeout(8):
+            async with asyncio.timeout(8) as deadline:
                 for delay in delays:
-                    if delay:
+                    if action == "rooms" and self._room_interrupt is not None:
+                        try:
+                            await asyncio.wait_for(self._room_interrupt.wait(), delay)
+                        except TimeoutError:
+                            pass
+                        else:
+                            raise HomeAssistantError("J12 room start confirmation interrupted; check robot")
+                    elif delay:
                         await asyncio.sleep(delay)
                     try:
                         if action == "mop_wash_mode":
@@ -193,6 +229,14 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                         seconds=3 if after.active or after.has_task else 10
                     )
                     self.async_set_updated_data(after)
+                    # A J12 can spend ~20 s locating itself before the task flag appears.
+                    if self.client.j12 and action == "rooms":
+                        if after.robot_fault or after.station_fault or after.activity == "error":
+                            return False
+                        if after.work_status == 11 and not relocating:
+                            relocating = True
+                            delays.extend([2] * 15)
+                            deadline.reschedule(asyncio.get_running_loop().time() + 30)
                     if setting:
                         reported = getattr(after, field)
                         _TIMING.debug("J12 %s requested=%s reported=%s", action, expected, reported)
@@ -275,6 +319,96 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             for room, name in names.items()
         }
 
+    async def _read_order(self):
+        map_id = await self.client.active_map()
+        self.rooms = await self.client.rooms()
+        order = self.client.selection
+        if not self.rooms or order is None or len(order) > 10 or await self.client.order_enabled() != bool(order):
+            raise HomeAssistantError("Cannot verify J12 room ranks and order switch")
+        status = await self.client.status()
+        if not _order_ready(status):
+            raise ServiceValidationError("Room ordering requires a docked, idle J12")
+        if await self.client.active_map() != map_id:
+            raise HomeAssistantError("J12 map changed during room query")
+        return (map_id, sorted(self.rooms)), order, status
+
+    async def _save_order(self, pending):
+        if pending:
+            await self.order_store.async_save(pending)
+            if await self.order_store.async_load() != pending:
+                raise HomeAssistantError("Could not save J12 room order recovery data")
+        else:
+            await self.order_store.async_remove()
+        self.pending_order = pending
+
+    async def _replace_order(self, context, old, target, status):
+        # Omitted rooms keep stale ranks unless we clear them first.
+        steps = [[], target] if target and set(old) - set(target) else [target]
+        for rooms in steps:
+            try:
+                await self.client.set_room_order(context[0], rooms, **_room_settings(status))
+            except EurekaOutcomeUnknownError:
+                pass  # Only fresh ranks and switch state confirm a write.
+            actual, order, status = await self._read_order()
+            if actual != context or order != rooms:
+                raise HomeAssistantError("J12 room order unconfirmed; check the app")
+        return status
+
+    async def _restore_order(self):
+        pending = self.pending_order
+        context, current, status = await self._read_order()
+        if context != (pending["map"], pending["ids"]) or current not in pending["expected"] + [pending["previous"]]:
+            _LOGGER.warning("Skipping J12 restoration: map or order changed")
+            await self._save_order(None)
+            return
+        if current != pending["previous"]:
+            if pending["previous"] and set(current) - set(pending["previous"]):
+                await self._save_order({**pending, "expected": [current, []]})
+            try:
+                await self._replace_order(context, current, pending["previous"], status)
+            except EurekaCommandError:
+                # Keep the original ranks for diagnosis, but don't repeat a rejection.
+                await self._save_order({**self.pending_order, "rejected": True})
+                raise
+        await self._save_order(None)
+
+    async def set_room_order(self, rooms, *, repeats=None, restore_order=False):
+        """Persist a sequence or verify it and launch exactly one room job."""
+        if not self.client.j12:
+            raise ServiceValidationError("Room ordering requires a J12")
+        if self._write_lock.locked():
+            raise ServiceValidationError("J12 command in progress")
+        async with self._write_lock, self._poll_lock:
+            if self.pending_order and (repeats is not None or not self.pending_order.get("rejected")):
+                raise ServiceValidationError("Previous J12 room order restoration pending")
+            try:
+                context, old, status = await self._read_order()
+                if any(room not in self.rooms for room in rooms):
+                    raise ServiceValidationError("Select rooms from the current local room list")
+                settings = _room_settings(status)
+                room_order_frame(context[0], rooms, **settings)
+                if self.pending_order:
+                    await self._save_order(None)
+                if repeats is not None:
+                    clean_rooms_frame(rooms, repeats, j12=True, **settings)
+                if old != rooms:
+                    pending = dict(map=context[0], ids=context[1], previous=old, expected=[rooms])
+                    clearing = rooms and set(old) - set(rooms)
+                    if clearing:
+                        await self._save_order({**pending, "expected": [[], rooms]})
+                    elif restore_order:
+                        await self._save_order(pending)
+                    status = await self._replace_order(context, old, rooms, status)
+                    if clearing:
+                        await self._save_order(pending if restore_order else None)
+                self.async_set_updated_data(status)
+                if repeats is not None:
+                    await self._start_rooms(rooms, repeats)
+            except EurekaError as err:
+                raise HomeAssistantError(str(err)) from err
+            finally:
+                self.async_update_listeners()
+
     async def clean_rooms(self, rooms, repeats):
         if self.client.j12:
             if self._write_lock.locked():
@@ -294,13 +428,19 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                 raise ServiceValidationError("J12 is busy or its task state is unknown")
         if not self.rooms or any(room not in self.rooms for room in rooms):
             raise ServiceValidationError("Select rooms from the current local room list")
+        await self._start_rooms(rooms, repeats)
+
+    async def _start_rooms(self, rooms, repeats):
         status = self.data
         if status.mop_mode is None or status.mop_mode not in range(4):
             raise ServiceValidationError("Choose a supported cleaning mode first")
-        water = status.water - 100 if status.water >= 100 else status.water
-        write = self.client.clean_rooms(rooms, repeats, mode=status.mop_mode, fan=status.fan, water=water)
+        write = self.client.clean_rooms(rooms, repeats, **_room_settings(status))
         if self.client.j12:
-            return await self._verify_j12_write("rooms", None, write)
+            self._room_interrupt = asyncio.Event()
+            try:
+                return await self._verify_j12_write("rooms", None, write)
+            finally:
+                self._room_interrupt = None
         try:
             await write
         except EurekaError as err:

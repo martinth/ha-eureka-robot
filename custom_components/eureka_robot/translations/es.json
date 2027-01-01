@@ -270,6 +270,22 @@
     }
   },
   "services": {
+    "set_room_order": {
+      "name": "Guardar orden de habitaciones",
+      "description": "Guarda y verifica el orden con el J12 en la base sin iniciar la limpieza.",
+      "fields": {
+        "rooms": {"name": "Habitaciones", "description": "Hasta diez IDs distintos en orden. Usa [] para borrar el orden."}
+      }
+    },
+    "clean_rooms_in_order": {
+      "name": "Limpiar habitaciones en orden",
+      "description": "Guarda y verifica el orden con el J12 en la base e inicia la limpieza.",
+      "fields": {
+        "rooms": {"name": "Habitaciones", "description": "De uno a diez IDs distintos en el orden de limpieza."},
+        "repeats": {"name": "Pasadas por habitación"},
+        "restore_order": {"name": "Restaurar el orden anterior al volver a la base"}
+      }
+    },
     "clean_rooms": {
       "name": "Limpiar habitaciones",
       "description": "Limpia los IDs locales seleccionados con el modo, succión y agua actuales.",

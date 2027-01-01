@@ -270,6 +270,22 @@
     }
   },
   "services": {
+    "set_room_order": {
+      "name": "Set room order",
+      "description": "Save and verify the order on a docked J12 without starting cleaning.",
+      "fields": {
+        "rooms": {"name": "Rooms", "description": "Up to ten unique IDs in order. Use [] to clear."}
+      }
+    },
+    "clean_rooms_in_order": {
+      "name": "Clean rooms in order",
+      "description": "Save and verify the order on a docked J12, then start cleaning.",
+      "fields": {
+        "rooms": {"name": "Rooms", "description": "One to ten unique IDs in cleaning order."},
+        "repeats": {"name": "Passes per room"},
+        "restore_order": {"name": "Restore previous order after docking"}
+      }
+    },
     "clean_rooms": {
       "name": "Clean rooms",
       "description": "Clean selected local room IDs using current mode, suction and water.",

@@ -7,13 +7,25 @@ from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "custom_components/eureka_robot"))
 from protocol.client import EurekaClient
-from protocol.commands import STATUS, clean_rooms_frame, command_frame
+from protocol.commands import STATUS, clean_rooms_frame, command_frame, room_order_frame
 from protocol.errors import EurekaCommandError, EurekaConnectionError, EurekaOutcomeUnknownError, EurekaProtocolError
 from protocol.frame import build_frame
 from protocol.status import decode_status
 
 
 class ProtocolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_saved_order_is_j12_only_and_unpadded(self):
+        settings = dict(mode=1, fan=3, water=2)
+        frame = room_order_frame(2, [9, 7], **settings)
+        self.assertEqual(frame[9:-1], bytes.fromhex(
+            "02 aa 01 2b 02 02 09 01 01 00 03 02 01 00 00 00 07 01 01 00 03 02 02 00 00 00"))
+        self.assertEqual(room_order_frame(2, [], **settings)[10:-1], bytes.fromhex("aa 01 2b 02 00"))
+        for rooms in ([7, 7], [True], [0], list(range(1, 12))):
+            with self.assertRaises(EurekaCommandError):
+                room_order_frame(2, rooms, **settings)
+        with self.assertRaises(EurekaCommandError):
+            await EurekaClient("test").set_room_order(2, [7], **settings)
+
     async def test_j12_connection_spacing_after_empty_replies(self):
         client = EurekaClient("test", j12=True)
         transport = client.transport

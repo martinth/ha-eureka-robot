@@ -2,7 +2,7 @@
 
 import asyncio
 
-from .commands import ROOMS, STATUS, clean_rooms_frame, command_frame
+from .commands import ROOMS, STATUS, clean_rooms_frame, command_frame, room_order_frame
 from .frame import build_frame
 from .errors import EurekaCommandError, EurekaProtocolError, EurekaOutcomeUnknownError
 from .status import Status, decode_rooms, decode_status, decode_drying_program, decode_mop_wash
@@ -36,6 +36,29 @@ class EurekaClient:
         async with self._lock:
             reply = await self.transport.request(build_frame(bytes.fromhex("aa0194"), 3))
         return decode_drying_program(reply)
+
+    async def active_map(self):
+        if not self.j12:
+            raise EurekaCommandError("Room ordering requires a J12")
+        async with self._lock:
+            frame = await self.transport.request(build_frame(bytes.fromhex("aa0120"), 3))
+        if len(frame) != 20 or frame[11] != 1 or not frame[14]:
+            raise EurekaProtocolError("Unknown active J12 map")
+        return frame[14]
+
+    async def order_enabled(self):
+        if not self.j12:
+            raise EurekaCommandError("Room ordering requires a J12")
+        async with self._lock:
+            frame = await self.transport.request(build_frame(bytes.fromhex("aa012a"), 3))
+        if len(frame) != 15 or frame[11] != 1 or frame[13] not in (0, 1):
+            raise EurekaProtocolError("Unknown J12 order switch")
+        return bool(frame[13])
+
+    async def set_room_order(self, map_id, rooms, **settings):
+        if not self.j12:
+            raise EurekaCommandError("Room ordering requires a J12")
+        await self._set(room_order_frame(map_id, rooms, **settings))
 
     async def mop_wash(self) -> tuple[int, ...]:
         async with self._lock:

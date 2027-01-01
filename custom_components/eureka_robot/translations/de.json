@@ -1,4 +1,30 @@
 {
+  "services": {
+    "set_room_order": {
+      "name": "Raumreihenfolge festlegen",
+      "description": "Speichert und prüft die Reihenfolge am angedockten J12, ohne die Reinigung zu starten.",
+      "fields": {
+        "rooms": {"name": "Räume", "description": "Bis zu zehn unterschiedliche IDs in der gewünschten Reihenfolge. Zum Löschen [] eingeben."}
+      }
+    },
+    "clean_rooms_in_order": {
+      "name": "Räume in festgelegter Reihenfolge reinigen",
+      "description": "Speichert und prüft die Reihenfolge am angedockten J12 und startet die Reinigung.",
+      "fields": {
+        "rooms": {"name": "Räume", "description": "Eine bis zehn unterschiedliche IDs in der gewünschten Reihenfolge."},
+        "repeats": {"name": "Durchgänge pro Raum"},
+        "restore_order": {"name": "Vorherige Reihenfolge nach dem Andocken wiederherstellen"}
+      }
+    },
+    "clean_rooms": {
+      "name": "Räume reinigen",
+      "description": "Startet die Reinigung, ohne die gespeicherte Reihenfolge zu ändern.",
+      "fields": {
+        "rooms": {"name": "Räume", "description": "Eine bis zehn unterschiedliche Raum-IDs."},
+        "repeats": {"name": "Durchgänge pro Raum"}
+      }
+    }
+  },
   "entity": {
     "select": {
       "mop_wash_mode": {

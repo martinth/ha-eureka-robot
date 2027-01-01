@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 from importlib.util import find_spec
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 if find_spec("homeassistant") is None:
     raise unittest.SkipTest("Run with Home Assistant installed for coordinator tests")
@@ -15,8 +15,10 @@ from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.eureka_robot.coordinator import EurekaCoordinator
 from custom_components.eureka_robot.protocol.client import EurekaClient
+from custom_components.eureka_robot.protocol.errors import EurekaConnectionError
 from custom_components.eureka_robot.protocol.frame import build_frame
 from custom_components.eureka_robot.protocol.status import decode_status
+from custom_components.eureka_robot.protocol.transport import _J12_GAP
 
 
 def status(mode, *, fan=2, water=2, work=18, task=0):
@@ -46,6 +48,125 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.data = decode_status(status(0))
         self.coordinator._rooms_updated = time.monotonic()
         self.coordinator._wash_updated = time.monotonic()
+
+    def order_reads(self, *orders, map_id=2):
+        self.enterContext(patch.dict(_J12_GAP, dict.fromkeys(_J12_GAP, 0)))
+        floor = build_frame(bytes([170, 1, 32, 1, map_id, 1, 4, 1, 0]), 3)
+        for order in orders:
+            rooms = bytes([170, 1, 40, 2, 0]) + b"".join(
+                bytes([k, 1, 2, 2, order.index(k)+1 if k in order else 0]) for k in (7, 9))
+            self.replies.extend([floor, build_frame(rooms, 3),
+                                 build_frame(bytes([170, 1, 42, int(bool(order))]), 3),
+                                 status(0), floor])
+
+    async def test_order_restore_after_reload_and_docking(self):
+        c = self.coordinator
+        self.order_reads([7], [], [9])
+        self.replies.append(status(0, work=5, task=1))
+        await c.set_room_order([9], repeats=2, restore_order=True)
+        self.assertEqual(self.writes, [43, 43, 3])
+        self.assertEqual(self.payloads[-1][3], 2)
+        c.pending_order = await c.order_store.async_load()
+        self.assertEqual(c.pending_order["previous"], [7])
+        self.replies.extend([status(0, work=18, task=1), status(0)])
+        self.order_reads([9], [], [7])
+        await c.async_refresh()
+        self.assertEqual(self.writes, [43, 43, 3])
+        await c.async_refresh()
+        self.assertEqual(self.writes, [43, 43, 3, 43, 43])
+        self.assertIsNone(await c.order_store.async_load())
+        self.assertEqual(c.client.selection, [7])
+
+    async def test_order_mismatch_never_starts(self):
+        self.order_reads([], [7])
+        with self.assertRaisesRegex(HomeAssistantError, "unconfirmed"):
+            await self.coordinator.set_room_order([9], repeats=1)
+        self.assertEqual(self.writes, [43])
+
+    async def test_order_disabled_with_ranks_blocks_changes(self):
+        self.order_reads([7])
+        self.replies[2] = build_frame(bytes.fromhex("aa 01 2a 00"), 3)
+        with self.assertRaisesRegex(HomeAssistantError, "order switch"):
+            await self.coordinator.set_room_order([9], repeats=1)
+        self.assertEqual(self.writes, [])
+
+    async def test_order_rejected_restore_is_not_replayed(self):
+        c = self.coordinator
+        await c._save_order(dict(map=2, ids=[7, 9], previous=[], expected=[[9]]))
+        self.replies = [status(0)]
+        self.order_reads([9])
+        self.replies.append(status(0))
+        self.ack = build_frame(bytes.fromhex("aa 01 2b 01"))
+        await c.async_refresh()
+        await c.async_refresh()
+        self.assertTrue(c.pending_order["rejected"])
+        self.assertEqual(self.writes, [43])
+
+    async def test_order_storage_failure_prevents_writes(self):
+        c = self.coordinator
+        self.order_reads([7])
+        c.order_store = AsyncMock()
+        c.order_store.async_load.return_value = None
+        with self.assertRaisesRegex(HomeAssistantError, "recovery data"):
+            await c.set_room_order([9], repeats=1, restore_order=True)
+        self.assertEqual(self.writes, [])
+
+    async def test_order_recovery_after_interrupted_restore(self):
+        c = self.coordinator
+        await c._save_order(dict(map=2, ids=[7, 9], previous=[7], expected=[[9]]))
+        self.order_reads([9], [])
+        with patch.object(c.client, "set_room_order", side_effect=[None, EurekaConnectionError()]):
+            with self.assertRaises(EurekaConnectionError):
+                await c._restore_order()
+        c.pending_order = await c.order_store.async_load()
+        self.order_reads([], [7])
+        await c._restore_order()
+        self.assertEqual(self.writes, [43])
+        self.assertEqual(c.client.selection, [7])
+        self.assertIsNone(c.pending_order)
+
+    async def test_order_map_change_cancels_restore(self):
+        c = self.coordinator
+        await c._save_order(dict(map=2, ids=[7, 9], previous=[7], expected=[[9]]))
+        self.order_reads([9], map_id=3)
+        await c._restore_order()
+        self.assertIsNone(c.pending_order)
+        self.assertEqual(self.writes, [])
+
+    async def test_stop_interrupts_room_relocation(self):
+        c = self.coordinator
+        self.enterContext(patch.dict(_J12_GAP, dict.fromkeys(_J12_GAP, 0)))
+        rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
+        self.replies = [rooms, status(1), status(1, work=11), status(1, work=11), status(1, work=7)]
+        launch = asyncio.create_task(c.clean_rooms([7], 1))
+        async with asyncio.timeout(3):
+            while c.data.work_status != 11:
+                await asyncio.sleep(.01)
+            await c.command("stop")
+        with self.assertRaisesRegex(HomeAssistantError, "interrupted"):
+            await launch
+        self.assertEqual(self.writes, [3, 1])
+
+    async def test_order_manual_edit_wins(self):
+        c = self.coordinator
+        self.order_reads([], [9])
+        self.replies.extend([status(0, work=5, task=1), status(0)])
+        self.order_reads([7])
+        self.replies.append(build_frame(bytes.fromhex("aa 01 28 02 00 07 01 02 02 01 09 01 02 02 00"), 3))
+        await c.set_room_order([9], repeats=1, restore_order=True)
+        await c.async_refresh()
+        self.assertIsNone(c.pending_order)
+        self.assertEqual(self.writes, [43, 3])
+
+    async def test_order_keep_and_standalone_clear(self):
+        c = self.coordinator
+        self.order_reads([7], [], [], [9])
+        self.replies.append(status(0, work=5, task=1))
+        await c.set_room_order([])
+        self.assertEqual(self.writes, [43])
+        await c.set_room_order([9], repeats=1, restore_order=False)
+        self.assertIsNone(c.pending_order)
+        self.assertEqual(self.writes, [43, 43, 3])
 
     async def test_wash_preset_without_ack_checks_all_fields(self):
         self.coordinator.mop_wash = (0, 14, 2, 24, 2)
@@ -185,6 +306,13 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         await self.coordinator.clean_rooms([7], 1)
         self.assertEqual(self.requests, [0x28, 1, 3, 1])
         self.assertEqual(self.writes, [3])
+
+    async def test_room_launch_waits_through_relocation(self):
+        rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
+        self.replies = [rooms, status(1)] + [status(1, work=11)] * 6 + [status(1, work=5, task=1)]
+        await self.coordinator.clean_rooms([7], 1)
+        self.assertEqual(self.writes, [3])
+        self.assertEqual(self.coordinator.data.work_status, 5)
 
     async def test_ordered_rooms_ignore_app_selection_and_use_fresh_settings(self):
         rooms = build_frame(bytes.fromhex("aa 01 28 02 00 07 01 02 02 01 09 01 02 02 00"), 3)

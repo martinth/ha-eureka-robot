@@ -30,7 +30,7 @@ from .cloud import (
     write_certificate,
 )
 from .const import DOMAIN, J12, PLATFORMS
-from .coordinator import EurekaCoordinator
+from .coordinator import EurekaCoordinator, order_store
 from .frontend import CARD_PATH, CARD_URL, async_register_card_resource
 from .protocol.client import EurekaClient
 from .util import is_mac, mac_for_host
@@ -42,19 +42,20 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Register actions and serve the bundled card once per HA process."""
-    async_register_platform_entity_service(
-        hass,
-        DOMAIN,
-        "clean_rooms",
-        entity_domain="vacuum",
-        schema={
+    for action in ("clean_rooms", "set_room_order", "clean_rooms_in_order"):
+        schema = {
             vol.Required("rooms"): vol.All(
-                [vol.All(int, vol.Range(min=1, max=255))], vol.Length(min=1, max=10)
+                [vol.All(int, vol.Range(min=1, max=255))],
+                vol.Length(min=0 if action == "set_room_order" else 1, max=10),
             ),
-            vol.Optional("repeats", default=1): vol.All(int, vol.Range(min=1, max=3)),
-        },
-        func="async_clean_rooms",
-    )
+        }
+        if action != "set_room_order":
+            schema[vol.Optional("repeats", default=1)] = vol.All(int, vol.Range(min=1, max=3))
+        if action == "clean_rooms_in_order":
+            schema[vol.Optional("restore_order", default=True)] = cv.boolean
+        async_register_platform_entity_service(
+            hass, DOMAIN, action, entity_domain="vacuum", schema=schema, func=f"async_{action}"
+        )
     url = CARD_PATH
     await hass.http.async_register_static_paths(
         [
@@ -71,6 +72,8 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     client = EurekaClient(entry.data[CONF_HOST], j12=entry.data.get("model") == J12)
     coordinator = EurekaCoordinator(hass, entry, client)
+    if client.j12:
+        coordinator.pending_order = await coordinator.order_store.async_load()
     await coordinator.async_config_entry_first_refresh()
     await _async_migrate_unique_id_to_mac(hass, entry)
     entry.runtime_data = coordinator
@@ -126,6 +129,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    if entry.data.get("model") == J12:
+        await order_store(hass, entry).async_remove()
     await hass.async_add_executor_job(_remove_file, certificate_path(hass, entry.entry_id))
 
 

@@ -1,3 +1,46 @@
+set_room_order:
+  name: Set room order
+  description: Save and verify the order on a docked J12 without starting cleaning.
+  target:
+    entity:
+      integration: eureka_robot
+      domain: vacuum
+  fields:
+    rooms:
+      name: Rooms
+      description: Up to ten unique IDs in order. Use [] to clear.
+      required: true
+      example: [3, 7]
+      selector:
+        object:
+clean_rooms_in_order:
+  name: Clean rooms in order
+  description: Save and verify the order on a docked J12, then start cleaning.
+  target:
+    entity:
+      integration: eureka_robot
+      domain: vacuum
+  fields:
+    rooms:
+      name: Rooms
+      description: One to ten unique IDs in cleaning order.
+      required: true
+      example: [3, 7]
+      selector:
+        object:
+    repeats:
+      name: Repeats
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 3
+          mode: box
+    restore_order:
+      name: Restore previous order after docking
+      default: true
+      selector:
+        boolean:
 clean_rooms:
   name: Clean rooms
   description: Clean selected IDs from the vacuum's current local rooms attribute using current suction, water and cleaning mode.
