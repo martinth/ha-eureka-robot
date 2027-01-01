@@ -205,7 +205,7 @@ class EurekaRobotFullCard extends HTMLElement {
       const select=document.createElement('select');select.setAttribute('aria-label',label);select.dataset.focus=key;
       select.disabled=offline || this._busy || !enabled;
       if(!options.includes(current)) {const option=document.createElement('option');option.value='';option.textContent='Unknown';option.disabled=true;select.append(option);}
-      for(const value of options) {const option=document.createElement('option');option.value=value;option.textContent=EUREKA_OPTIONS[value] || value;select.append(option);}
+      for(const value of options) {const option=document.createElement('option');option.value=value;option.textContent=key==='mop_wash_mode'?h.formatEntityState(entity(key),value):EUREKA_OPTIONS[value] || value;select.append(option);}
       select.value=current || '';select.onfocus=()=>{if(!this._restoringFocus)this._picking=true;};select.onpointerdown=()=>this._picking=true;select.onkeydown=event=>this._pickerKey(event);select.onblur=()=>this._pickDone();
       select.onchange=()=>{this._picking=false;handler(select.value);};field.append(select);if(help){const note=document.createElement("span");note.className="helper";note.textContent=help;field.append(note);}parent.append(field);
     };
@@ -233,7 +233,7 @@ class EurekaRobotFullCard extends HTMLElement {
       addButton(stationPanel.querySelector('.station-actions'),label,()=>this.call('button','press',id),{enabled:s?.state==='docked' && h.states[id]?.state!=='unavailable',icon,action:role});
     }
     const stationSettings=stationPanel.querySelector('.station-settings');
-    for(const [role,label] of [['mop_wash_area','Mop wash frequency'],['auto_empty_frequency','Manual auto-empty interval'],['tray_clean_frequency','Tray cleaning frequency'],['drying_program','Drying program']]) {
+    for(const [role,label] of [['mop_wash_mode',h.language?.startsWith('de')?'Moppwaschmodus':'Mop wash mode'],['mop_wash_area','Mop wash frequency'],['auto_empty_frequency','Manual auto-empty interval'],['tray_clean_frequency','Tray cleaning frequency'],['drying_program','Drying program']]) {
       const id=find(role),e=h.states[id];if(!e?.attributes.options?.length || !known(e))continue;
       stationPanel.hidden=false;stationSettings.hidden=false;
       addSelect(label,e.attributes.options,e.state,value=>this.call('select','select_option',id,{option:value}),{key:role,parent:stationSettings,enabled:role!=='tray_clean_frequency' || entity('auto_drying')?.state==='on',help:role==='tray_clean_frequency' && entity('auto_drying')?.state!=='on'?'Enable Automatic drying to change this setting.':undefined});

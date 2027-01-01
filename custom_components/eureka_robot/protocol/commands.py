@@ -28,17 +28,24 @@ ACTION_BODIES = {
 
 # Mop wash frequency: wash the mop after this many m² (official app offers these three).
 MOP_WASH_AREAS = (10, 12, 15)
+J12_WASH_PRESETS = {
+    "quick": (0, 14, 2, 24, 2),
+    "daily": (0, 10, 3, 20, 3),
+    "deep": (0, 8, 4, 16, 4),
+}
 
 
-def command_frame(action: str, value=None) -> bytes:
+def command_frame(action: str, value=None, *, j12=False) -> bytes:
     if action in ACTION_BODIES:
         if value is not None:
             raise EurekaCommandError("This command takes no parameters")
         return build_frame(bytes.fromhex(ACTION_BODIES[action]))
     if action == "volume" and type(value) is int and 0 <= value <= 99:
         body = bytes((0xAA, 1, 0x93, value))
+    elif j12 and action == "mop_wash_mode" and value in J12_WASH_PRESETS.values():
+        body = bytes((0xAA, 1, 0x59, *value))
     elif (
-        action == "mop_wash"
+        not j12 and action == "mop_wash"
         and isinstance(value, tuple)
         and len(value) == 5
         and all(type(v) is int and 0 <= v <= 255 for v in value)

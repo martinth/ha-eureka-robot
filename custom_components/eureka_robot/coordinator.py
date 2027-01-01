@@ -10,7 +10,7 @@ from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
-from .protocol.commands import CLEAN_MODES, FAN_LEVELS, DRYING_PROGRAMS, MOP_WASH_AREAS
+from .protocol.commands import CLEAN_MODES, FAN_LEVELS, DRYING_PROGRAMS, J12_WASH_PRESETS, MOP_WASH_AREAS
 from .protocol.errors import EurekaError, EurekaOutcomeUnknownError
 from .protocol.status import WATER_SHORTAGE, Status
 
@@ -69,11 +69,12 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             except EurekaError:
                 self.drying_program = None
                 _LOGGER.debug("Optional drying settings query unavailable")
-        if not self.client.j12 and time.monotonic() - self._wash_updated >= 60:
+        if not self._wash_updated or time.monotonic() - self._wash_updated >= 60:
             self._wash_updated = time.monotonic()
             try:
                 value = await self.client.mop_wash()
-                self.mop_wash = value if _valid_mop_wash(value) else None
+                valid = value in J12_WASH_PRESETS.values() if self.client.j12 else _valid_mop_wash(value)
+                self.mop_wash = value if valid else None
             except EurekaError:
                 self.mop_wash = None
                 _LOGGER.debug("Optional mop wash settings query unavailable")
@@ -96,12 +97,15 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
 
     async def command(self, action, value=None):
         if self.client.j12:
-            if action not in J12_SETTINGS and action not in {"start", "resume", "pause", "stop", "dock"}:
+            if action not in J12_SETTINGS and action not in {"mop_wash_mode", "start", "resume", "pause", "stop", "dock"}:
                 raise ServiceValidationError("Unsupported J12 command")
             if self._write_lock.locked():
                 raise ServiceValidationError("J12 command in progress")
             async with self._write_lock, self._poll_lock:
-                if action not in J12_SETTINGS:
+                if action == "mop_wash_mode":
+                    if self.mop_wash is None or value not in J12_WASH_PRESETS.values():
+                        raise ServiceValidationError("Unsupported or unavailable mop wash preset")
+                elif action not in J12_SETTINGS:
                     try:
                         self.async_set_updated_data(await self.client.status())
                     except EurekaError as err:
@@ -172,6 +176,15 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                     if delay:
                         await asyncio.sleep(delay)
                     try:
+                        if action == "mop_wash_mode":
+                            reported = await self.client.mop_wash()
+                            self.mop_wash = reported if reported in J12_WASH_PRESETS.values() else None
+                            self._wash_updated = time.monotonic()
+                            self.async_update_listeners()
+                            _TIMING.debug("J12 mop wash requested=%s reported=%s", value, reported)
+                            if reported == value:
+                                return True
+                            continue
                         after = await self.client.status()
                     except EurekaError:
                         continue
@@ -193,6 +206,10 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                         return True
         except TimeoutError:
             pass
+        if action == "mop_wash_mode" and reported is None:
+            self.mop_wash = None
+            self._wash_updated = 0.0
+            self.async_update_listeners()
         if setting:
             current = next((name for name, code in codes.items() if code == reported), None) if codes else reported
             detail = (f"Robot still reports {str(current).replace('_', ' ')}."

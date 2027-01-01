@@ -44,6 +44,24 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator = EurekaCoordinator(hass, Mock(data={}, options={}), client)
         self.coordinator.data = decode_status(status(0))
         self.coordinator._rooms_updated = time.monotonic()
+        self.coordinator._wash_updated = time.monotonic()
+
+    async def test_wash_preset_without_ack_checks_all_fields(self):
+        self.coordinator.mop_wash = (0, 14, 2, 24, 2)
+        target = (0, 10, 3, 20, 3)
+        self.replies = [build_frame(bytes([0xAA, 1, 0x93, *values]), 3)
+                        for values in ((0, 10, 3, 24, 2), target)]
+        await self.coordinator.command("mop_wash_mode", target)
+        self.assertEqual(self.requests, [0x59, 0x93, 0x93])
+        self.assertEqual(self.coordinator.mop_wash, target)
+
+    async def test_unknown_wash_preset_disables_writes(self):
+        self.coordinator._wash_updated = 0
+        self.replies = [status(0), build_frame(bytes.fromhex("aa 01 93 00 0a 03 14 ff"), 3)]
+        await self.coordinator.async_refresh()
+        with self.assertRaisesRegex(HomeAssistantError, "unavailable"):
+            await self.coordinator.command("mop_wash_mode", (0, 10, 3, 20, 3))
+        self.assertEqual(self.writes, [])
 
     async def robot(self, reader, writer):
         try:

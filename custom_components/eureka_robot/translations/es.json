@@ -193,6 +193,10 @@
       }
     },
     "select": {
+      "mop_wash_mode": {
+        "name": "Modo de lavado de mopas",
+        "state": {"quick": "Rápido", "daily": "Diario", "deep": "Profundo"}
+      },
       "water_level": {
         "name": "Intensidad de fregado"
       },

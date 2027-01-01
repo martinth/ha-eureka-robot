@@ -43,7 +43,7 @@ class EurekaClient:
         return decode_mop_wash(reply)
 
     async def command(self, action: str, value=None) -> None:
-        await self._set(command_frame(action, value))
+        await self._set(command_frame(action, value, j12=self.j12))
 
     async def clean_rooms(self, rooms: list[int], repeats: int = 1, **settings) -> None:
         await self._set(clean_rooms_frame(rooms, repeats, j12=self.j12, **settings))

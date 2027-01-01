@@ -14,6 +14,15 @@ from protocol.status import (
 
 
 class StationTests(unittest.TestCase):
+    def test_j12_wash_frames_are_model_specific(self):
+        for values in ((0, 14, 2, 24, 2), (0, 10, 3, 20, 3), (0, 8, 4, 16, 4)):
+            frame = command_frame("mop_wash_mode", values, j12=True)
+            self.assertEqual(frame[9:-1], bytes([2, 0xAA, 1, 0x59, *values]))
+            with self.assertRaises(EurekaCommandError):
+                command_frame("mop_wash_mode", values)
+        with self.assertRaises(EurekaCommandError):
+            command_frame("mop_wash_mode", (0, 10, 3, 20, 4), j12=True)
+
     def test_drying_program_and_unknown_code(self):
         for code, expected in [(5, "hot_2h"), (6, "hot_3h"), (7, "air_6h"), (255, None)]:
             frame = build_frame(bytes([0xAA, 1, 0x94, code, 0, 0]), 3)

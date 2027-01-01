@@ -3,7 +3,7 @@
 from homeassistant.components.select import SelectEntity
 
 from .entity import EurekaEntity
-from .protocol.commands import CLEAN_MODES, DRYING_PROGRAMS
+from .protocol.commands import CLEAN_MODES, DRYING_PROGRAMS, J12_WASH_PRESETS
 
 FREQUENCY_OPTIONS = {"off": 0, "every_clean": 1, "every_3_cleans": 3, "every_5_cleans": 5}
 MOP_WASH_OPTIONS = {"every_10_m2": 10, "every_12_m2": 12, "every_15_m2": 15}
@@ -20,8 +20,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
             for key in ("clean_mode", "water_level")
         ]
         + [EurekaRoomSelect(entry.runtime_data, entry, "room")]
-        + [EurekaPreferenceSelect(entry.runtime_data, entry, key) for key in PREFERENCES
-           if not entry.runtime_data.client.j12]
+        + [EurekaPreferenceSelect(entry.runtime_data, entry, key, options)
+           for key, options in ({"mop_wash_mode": J12_WASH_PRESETS} if entry.runtime_data.client.j12 else PREFERENCES).items()]
     )
 
 
@@ -91,25 +91,28 @@ class EurekaRoomSelect(EurekaEntity, SelectEntity):
 
 class EurekaPreferenceSelect(EurekaEntity, SelectEntity):
     """Persistent settings read back from the official local protocol."""
-    def __init__(self, coordinator, entry, key):
+    def __init__(self, coordinator, entry, key, options):
         super().__init__(coordinator, entry, key)
         self.key = key
         self._attr_translation_key = key
-        self._attr_options = list(PREFERENCES[key])
+        self._values = options
+        self._attr_options = list(options)
 
     @property
     def current_option(self):
         if self.key == "drying_program":
             value = self.coordinator.drying_program
+        elif self.key == "mop_wash_mode":
+            value = self.coordinator.mop_wash
         elif self.key == "mop_wash_area":
             value = self.coordinator.mop_wash[1] if self.coordinator.mop_wash else None
         else:
             value = getattr(self.coordinator.data, self.key)
-        return next((k for k, v in PREFERENCES[self.key].items() if v == value), None)
+        return next((k for k, v in self._values.items() if v == value), None)
 
     @property
     def available(self):
         return super().available and self.current_option is not None
 
     async def async_select_option(self, option):
-        await self.coordinator.command(self.key, PREFERENCES[self.key][option])
+        await self.coordinator.command(self.key, self._values[option])

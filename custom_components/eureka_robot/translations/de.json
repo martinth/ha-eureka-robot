@@ -1,0 +1,10 @@
+{
+  "entity": {
+    "select": {
+      "mop_wash_mode": {
+        "name": "Moppwaschmodus",
+        "state": {"quick": "Schnell", "daily": "Täglich", "deep": "Tief"}
+      }
+    }
+  }
+}

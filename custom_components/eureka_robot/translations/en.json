@@ -193,6 +193,10 @@
       }
     },
     "select": {
+      "mop_wash_mode": {
+        "name": "Mop wash mode",
+        "state": {"quick": "Quick", "daily": "Daily", "deep": "Deep"}
+      },
       "water_level": {
         "name": "Mopping intensity"
       },
