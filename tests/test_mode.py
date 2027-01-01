@@ -34,6 +34,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(hass.async_stop, force=True)
         self.requests = []
         self.writes = []
+        self.payloads = []
         self.sent = asyncio.Event()
         self.ack = b""
         self.replies = []
@@ -70,6 +71,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
             self.requests.append(frame[12])
             if frame[9] == 2:
                 self.writes.append(frame[12])
+                self.payloads.append(frame[12:-1])
                 self.sent.set()
                 writer.write(self.ack)
             elif self.replies:
@@ -183,6 +185,26 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         await self.coordinator.clean_rooms([7], 1)
         self.assertEqual(self.requests, [0x28, 1, 3, 1])
         self.assertEqual(self.writes, [3])
+
+    async def test_ordered_rooms_ignore_app_selection_and_use_fresh_settings(self):
+        rooms = build_frame(bytes.fromhex("aa 01 28 02 00 07 01 02 02 01 09 01 02 02 00"), 3)
+        self.replies = [rooms, status(1, fan=3, water=1), status(1, work=5, task=1)]
+        await self.coordinator.clean_rooms([9, 7], 1)
+        self.assertEqual(self.coordinator.client.selection, [7])
+        self.assertEqual(self.payloads, [bytes.fromhex(
+            "03 02 09 01 01 00 03 01 00 00 00 00 07 01 01 00 03 01 00 00 00 00"
+        ) + bytes(80)])
+
+    async def test_missing_ack_lifecycle_uses_resume_and_never_restarts(self):
+        cleaning = status(1, work=5, task=1)
+        paused = status(1, work=6, task=1)
+        idle = status(1, work=7)
+        self.replies = [cleaning, paused, paused, cleaning, cleaning, idle, idle, status(1, work=1)]
+        for action, expected in (("pause", "paused"), ("resume", "cleaning"),
+                                 ("stop", "idle"), ("dock", "returning")):
+            await self.coordinator.command(action)
+            self.assertEqual(self.coordinator.data.activity, expected)
+        self.assertEqual(self.payloads, [bytes([1, code]) for code in (5, 6, 7, 1)])
 
     async def test_concurrent_room_launches_send_one_write_without_ack(self):
         rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
