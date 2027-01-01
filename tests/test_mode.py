@@ -20,6 +20,7 @@ from custom_components.eureka_robot.protocol.frame import build_frame
 from custom_components.eureka_robot.protocol.status import decode_status
 from custom_components.eureka_robot.protocol.transport import _J12_GAP
 from custom_components.eureka_robot.rooms import RoomHistory
+from custom_components.eureka_robot.select import EurekaOrderPosition
 
 
 def status(mode, *, fan=2, water=2, work=18, task=0):
@@ -172,6 +173,60 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
             self.replies.extend([floor, build_frame(rooms, 3),
                                  build_frame(bytes([170, 1, 42, int(bool(order))]), 3),
                                  status(0), floor])
+
+    async def test_position_dropdown_saves_without_starting(self):
+        c = self.coordinator
+        self.entry.unique_id = None
+        await c._accept_rooms(2, {7: "", 9: ""})
+        c.client.selection = [7]
+        first, second = [EurekaOrderPosition(c, self.entry, i) for i in range(2)]
+        with patch.object(c, "room_names", return_value={7: "Lab", 9: "Office"}):
+            self.assertEqual(second.current_option, "—")
+            self.order_reads([7], [7, 9], [7, 9], [9, 7], [9, 7], [], [7], [7], [])
+            await second.async_select_option("Office")
+            await first.async_select_option("Office")
+            self.assertEqual(second.current_option, "Lab")
+            await first.async_select_option("—")
+            self.assertEqual(first.current_option, "Lab")
+            await first.async_select_option("—")
+            self.assertEqual(c.client.selection, [])
+            self.assertEqual(self.writes, [43] * 5)
+            self.assertIsNone(c.pending_order)
+
+    async def test_position_dropdown_rejects_stale_order_or_map(self):
+        c = self.coordinator
+        self.entry.unique_id = None
+        await c._accept_rooms(2, {7: "", 9: ""})
+        c.client.selection = [7]
+        first = EurekaOrderPosition(c, self.entry, 0)
+        with patch.object(c, "room_names", return_value={7: "—", 9: "— (7)"}):
+            self.assertEqual(first.options, ["—", "— (7)", "— (7) (9)"])
+            self.assertEqual(first.current_option, "— (7)")
+        async with c._poll_lock:
+            with self.assertRaisesRegex(HomeAssistantError, "refresh in progress"):
+                await first.async_select_option("—")
+        for map_id, previous in ((2, [7]), (3, [9])):
+            self.assertEqual(c.client.selection, previous)
+            self.order_reads([9], map_id=map_id)
+            with self.assertRaisesRegex(HomeAssistantError, "Map or room order changed"):
+                await first.async_select_option("—")
+        self.assertEqual(self.writes, [])
+        c.pending_order = {"previous": [7]}
+        self.assertFalse(first.available)
+        c.pending_order = None
+        c.data = decode_status(status(0, work=5, task=1))
+        self.assertFalse(first.available)
+
+    async def test_position_dropdown_never_drops_a_room_at_limit(self):
+        c = self.coordinator
+        self.entry.unique_id = None
+        await c._accept_rooms(2, dict.fromkeys(range(1, 12), ""))
+        c.client.selection = list(range(1, 11))
+        first = EurekaOrderPosition(c, self.entry, 0)
+        with patch.object(c, "room_names", return_value={11: "Lab"}):
+            with self.assertRaisesRegex(HomeAssistantError, "Remove a room first"):
+                await first.async_select_option("Lab")
+        self.assertEqual(self.requests, [])
 
     async def test_order_restore_after_reload_and_docking(self):
         c = self.coordinator

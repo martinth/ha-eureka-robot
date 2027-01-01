@@ -1,6 +1,8 @@
 """Cleaning mode and water controls from vendor protocol tables."""
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.core import callback
+from homeassistant.exceptions import ServiceValidationError
 
 from .entity import EurekaEntity
 from .protocol.commands import CLEAN_MODES, DRYING_PROGRAMS, J12_WASH_PRESETS
@@ -11,6 +13,7 @@ PREFERENCES = {"mop_wash_area": MOP_WASH_OPTIONS, "auto_empty_frequency": FREQUE
 
 
 PARALLEL_UPDATES = 1
+EMPTY_POSITION = "—"
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -23,6 +26,77 @@ async def async_setup_entry(hass, entry, async_add_entities):
         + [EurekaPreferenceSelect(entry.runtime_data, entry, key, options)
            for key, options in ({"mop_wash_mode": J12_WASH_PRESETS} if entry.runtime_data.client.j12 else PREFERENCES).items()]
     )
+    coordinator = entry.runtime_data
+    if not coordinator.client.j12:
+        return
+    count = 0
+
+    @callback
+    def add_positions():
+        nonlocal count
+        size = min(10, len(coordinator.rooms))
+        if size > count:
+            async_add_entities([EurekaOrderPosition(coordinator, entry, i) for i in range(count, size)])
+            count = size
+
+    add_positions()
+    entry.async_on_unload(coordinator.async_add_listener(add_positions))
+
+
+class EurekaOrderPosition(EurekaEntity, SelectEntity):
+    """Edit a single position in the robot's saved sequence."""
+
+    _attr_translation_key = "order_position"
+    _attr_icon = "mdi:order-numeric-ascending"
+
+    def __init__(self, coordinator, entry, index):
+        super().__init__(coordinator, entry, f"order_position_{index + 1}")
+        self.index = index
+        self._attr_translation_placeholders = {"position": str(index + 1)}
+
+    @property
+    def available(self):
+        c = self.coordinator
+        return super().available and self.index < len(c.rooms) and c.can_edit_order
+
+    def _labels(self):
+        names = self.coordinator.room_names()
+        if EMPTY_POSITION in names.values() or len(set(names.values())) != len(names):
+            return {room: f"{name} ({room})" for room, name in names.items()}
+        return names
+
+    @property
+    def options(self):
+        return [EMPTY_POSITION, *self._labels().values()]
+
+    @property
+    def current_option(self):
+        order = self.coordinator.client.selection
+        if order is None:
+            return None
+        return self._labels().get(order[self.index]) if self.index < len(order) else EMPTY_POSITION
+
+    async def async_select_option(self, option):
+        c = self.coordinator
+        if not self.available:
+            raise ServiceValidationError("Room ordering requires a docked, idle J12")
+        order = list(c.client.selection)
+        expected = (c.room_history.map_id, sorted(c.rooms), order.copy())
+        if option == EMPTY_POSITION:
+            if self.index >= len(order):
+                return
+            order.pop(self.index)
+        else:
+            matches = [i for i, label in self._labels().items() if label == option]
+            if len(matches) != 1:
+                raise ServiceValidationError("Select a current room with a unique label")
+            room = matches[0]
+            if room in order:
+                order.remove(room)
+            elif len(order) >= 10:
+                raise ServiceValidationError("Remove a room first. The J12 supports ten positions")
+            order.insert(self.index, room)
+        await c.set_room_order(order, expected=expected)
 
 
 class EurekaSelect(EurekaEntity, SelectEntity):

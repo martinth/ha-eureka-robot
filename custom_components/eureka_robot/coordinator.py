@@ -413,10 +413,18 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                 raise
         await self._save_order(None)
 
-    async def set_room_order(self, rooms, *, repeats=None, restore_order=False):
+    @property
+    def can_edit_order(self):
+        return (self.client.selection is not None and _order_ready(self.data)
+                and (not self.pending_order or self.pending_order.get("rejected", False)))
+
+    async def set_room_order(self, rooms, *, repeats=None, restore_order=False, expected=None):
         """Persist a sequence or verify it and launch exactly one room job."""
         if not self.client.j12:
             raise ServiceValidationError("Room ordering requires a J12")
+        # A poll may already hold new ranks while still verifying the active map.
+        if expected is not None and self._poll_lock.locked():
+            raise ServiceValidationError("Room refresh in progress. Try again shortly")
         if self._write_lock.locked():
             raise ServiceValidationError("J12 command in progress")
         async with self._write_lock, self._poll_lock:
@@ -424,6 +432,8 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                 raise ServiceValidationError("Previous J12 room order restoration pending")
             try:
                 context, old, status = await self._read_order()
+                if expected is not None and expected != (str(context[0]), context[1], old):
+                    raise ServiceValidationError("Map or room order changed. Review the current order")
                 if any(room not in self.rooms for room in rooms):
                     raise ServiceValidationError("Select rooms from the current local room list")
                 settings = _room_settings(status)

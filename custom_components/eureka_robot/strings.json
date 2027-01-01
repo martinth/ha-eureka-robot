@@ -80,7 +80,7 @@
   },
   "entity": {
     "sensor": {
-      "selected_rooms": {"name": "Selected rooms"},
+      "selected_rooms": {"name": "Saved room order"},
       "battery": {
         "name": "Battery"
       },
@@ -193,6 +193,7 @@
       }
     },
     "select": {
+      "order_position": {"name": "Room order {position}"},
       "mop_wash_mode": {
         "name": "Mop wash mode",
         "state": {"quick": "Quick", "daily": "Daily", "deep": "Deep"}

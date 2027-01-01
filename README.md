@@ -89,6 +89,8 @@ data:
 
 ### J12 Ultra: room order
 
+On the device page, **Room order 1**, **Room order 2**, etc. show the saved sequence (up to ten rooms). When docked and idle, choose a room to insert or move it there. Choose **—** to remove it. Positions close up automatically, so picking an empty slot beyond the next free position appends the room. Each edit saves directly to the robot and verifies the result without starting cleaning. The separate **Room** dropdown only chooses the target for **Clean room**.
+
 Start with the J12 docked and idle. Use unique IDs from the vacuum's `rooms` attribute.
 
 ```yaml
@@ -300,6 +302,8 @@ data:
 ```
 
 ### J12 Ultra: orden de limpieza
+
+En la página del dispositivo, **Orden de habitaciones 1**, **Orden de habitaciones 2**, etc. muestran el orden guardado (hasta diez habitaciones). Con el robot en reposo en la base, elige una habitación para insertarla o moverla, o **—** para quitarla. Las posiciones se ajustan sin dejar huecos. Cada cambio se guarda y verifica en el robot sin iniciar la limpieza. El selector **Habitación** solo elige el destino del botón de limpieza de una habitación.
 
 Con el J12 en reposo en la base, usa `eureka_robot.set_room_order` con `rooms` para guardar el orden sin iniciar la limpieza (`rooms: []` lo borra). `eureka_robot.clean_rooms` inicia la limpieza sin cambiar el orden.
 
