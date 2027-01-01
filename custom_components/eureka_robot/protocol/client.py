@@ -52,6 +52,8 @@ class EurekaClient:
         async with self._lock:
             reply = await self.transport.request(frame)
         if len(reply) < 15:
+            if self.j12:
+                raise EurekaOutcomeUnknownError("Truncated command acknowledgement")
             raise EurekaProtocolError("Truncated command acknowledgement")
         if self.j12 and reply[13] == 1 and frame[12] in (3, 0x58):
             raise EurekaOutcomeUnknownError("J12 command requires status confirmation")

@@ -19,10 +19,11 @@ from custom_components.eureka_robot.protocol.frame import build_frame
 from custom_components.eureka_robot.protocol.status import decode_status
 
 
-def status(mode):
+def status(mode, *, fan=2, water=2, work=18, task=0):
     body = bytearray(66)
     body[:4] = bytes.fromhex("aa 01 01 12")
     body[34] = mode
+    body[3], body[8], body[10], body[37] = work, fan, water, task
     return build_frame(body, 3)
 
 
@@ -104,3 +105,63 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HomeAssistantError):
             await self.coordinator.command("start")
         self.assertEqual(self.writes, [1])
+
+    async def test_missing_ack_fan_and_delayed_readback(self):
+        self.replies = [status(0), status(0, fan=3)]
+        await self.coordinator.command("fan", "high")
+        self.assertEqual(self.coordinator.data.fan, 3)
+        self.assertEqual(self.requests, [0x50, 1, 1])
+
+    async def test_water_requires_fresh_value_even_if_already_set(self):
+        self.ack = build_frame(bytes.fromhex("aa 01 51 00"))
+        self.replies = [status(0, water=2)]
+        await self.coordinator.command("water", 2)
+        self.assertEqual(self.requests, [0x51, 1])
+
+    async def test_numeric_water_without_ack(self):
+        self.replies = [status(0, water=115)]
+        await self.coordinator.command("water", 115)
+        self.assertEqual(self.coordinator.data.water, 115)
+        self.assertEqual(self.writes, [0x51])
+
+    async def test_positive_ack_cannot_override_wrong_water(self):
+        self.ack = build_frame(bytes.fromhex("aa 01 51 00"))
+        self.replies = [status(0, water=0)] * 4
+        with self.assertRaisesRegex(HomeAssistantError, "still reports 0"):
+            await self.coordinator.command("water", 3)
+        self.assertEqual(self.writes, [0x51])
+
+    async def test_explicit_rejection_is_final(self):
+        self.ack = build_frame(bytes.fromhex("aa 01 50 02"))
+        with self.assertRaisesRegex(HomeAssistantError, "rejected"):
+            await self.coordinator.command("fan", "normal")
+        self.assertEqual(self.requests, [0x50])
+
+    async def test_acknowledged_pause_needs_transition(self):
+        self.ack = build_frame(bytes.fromhex("aa 01 01 00"))
+        self.replies = [status(0, work=5, task=1), status(0, work=6, task=1)]
+        await self.coordinator.command("pause")
+        self.assertEqual(self.requests, [1, 1, 1])
+        self.assertEqual(self.writes, [1])
+        self.assertEqual(self.coordinator.data.activity, "paused")
+
+    async def test_acknowledged_dock_without_transition(self):
+        self.ack = build_frame(bytes.fromhex("aa 01 01 00"))
+        self.replies = [status(0, work=5, task=1)] * 5
+        with self.assertRaisesRegex(HomeAssistantError, "dock unconfirmed"):
+            await self.coordinator.command("dock")
+        self.assertEqual(self.writes, [1])
+
+    async def test_busy_start_aborts_before_write(self):
+        self.replies = [status(0, work=5, task=1)]
+        with self.assertRaisesRegex(HomeAssistantError, "busy"):
+            await self.coordinator.command("start")
+        self.assertEqual(self.writes, [])
+
+    async def test_room_start_with_uncertain_ack(self):
+        self.ack = build_frame(bytes.fromhex("aa 01 03 01"))
+        rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
+        self.replies = [rooms, status(0), status(0, work=5, task=1)]
+        await self.coordinator.clean_rooms([7], 1)
+        self.assertEqual(self.requests, [0x28, 1, 3, 1])
+        self.assertEqual(self.writes, [3])

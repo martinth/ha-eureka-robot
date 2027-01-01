@@ -17,6 +17,7 @@ from .protocol.status import WATER_SHORTAGE, Status
 _LOGGER = logging.getLogger(__name__)
 _TIMING = logging.getLogger("custom_components.eureka_robot.timing")
 STATION_ACTIONS = {"wash", "stop_washing", "station_clean", "empty", "dry", "stop_drying"}
+J12_SETTINGS = {"mode": ("mop_mode", CLEAN_MODES), "fan": ("fan", FAN_LEVELS), "water": ("water", None)}
 RECHECK_INTERVAL = 2
 RECHECK_ATTEMPTS = 15
 
@@ -32,7 +33,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         )
         self.client = client
         self._write_lock = asyncio.Lock()
-        self._mode_poll_lock = asyncio.Lock()
+        self._poll_lock = asyncio.Lock()
         self.failures = 0
         self.rooms = {}
         self.selected_room = None
@@ -47,7 +48,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
 
     async def _async_update_data(self):
         if self.client.j12:
-            async with self._mode_poll_lock:
+            async with self._poll_lock:
                 return await self._poll()
         return await self._poll()
 
@@ -95,28 +96,36 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
 
     async def command(self, action, value=None):
         if self.client.j12:
+            if action not in J12_SETTINGS and action not in {"start", "resume", "pause", "stop", "dock"}:
+                raise ServiceValidationError("Unsupported J12 command")
             if self._write_lock.locked():
                 raise ServiceValidationError("J12 command in progress")
-            async with self._write_lock:
-                if action == "mode":
-                    async with self._mode_poll_lock:
-                        return await self._set_j12_mode(value)
-                return await self._command(action, value)
+            async with self._write_lock, self._poll_lock:
+                if action not in J12_SETTINGS:
+                    try:
+                        self.async_set_updated_data(await self.client.status())
+                    except EurekaError as err:
+                        raise HomeAssistantError("Cannot verify J12 state before command") from err
+                    if action == "start" and self.data.has_task is not False:
+                        raise ServiceValidationError("Cannot start: J12 is busy or its task state is unknown")
+                    if action == "resume" and self.data.has_task is not True:
+                        raise ServiceValidationError("No confirmed J12 task to resume")
+                return await self._verify_j12_write(action, value, self.client.command(action, value))
         return await self._command(action, value)
 
-    async def _set_j12_mode(self, value):
-        """Keep polls out of the write/readback sequence on the single-client port."""
+    async def _verify_j12_write(self, action, value, write):
+        """Send once. A positive or uncertain ACK still needs fresh status."""
+        before = self.data
         try:
-            await self.client.command("mode", value)
+            await write
         except EurekaOutcomeUnknownError as err:
-            _LOGGER.debug("J12 mode acknowledgement uncertain; checking status: %s", err)
+            _LOGGER.debug("J12 %s acknowledgement uncertain; checking status: %s", action, err)
         except EurekaError as err:
             raise HomeAssistantError(str(err)) from err
-        await self._confirm_outcome("mode", value, self.data)
+        if not await self._confirm_outcome(action, value, before):
+            raise HomeAssistantError(f"J12 {action} unconfirmed; check robot before retrying")
 
     async def _command(self, action, value):
-        if self.client.j12 and action not in {"mode", "fan", "water", "start", "resume", "pause", "stop", "dock"}:
-            raise ServiceValidationError("Unsupported J12 command")
         if action in STATION_ACTIONS and self.data.activity != "docked":
             raise ServiceValidationError("Robot must be on the station")
         if action in {"volume", "carpet_boost", "auto_empty_frequency", "tray_clean_frequency", "auto_drying", "smart_auto_empty"} and getattr(self.data, action) is None:
@@ -150,9 +159,12 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         await self.async_request_refresh()
 
     async def _confirm_outcome(self, action, value, before):
-        """Read back a changed target state; never resend an uncertain command."""
-        j12_mode = self.client.j12 and action == "mode"
-        delays = (0.4, 1, 1.5, 2) if j12_mode else (0, 1, 1)
+        """Confirm settings by value and operations by transition."""
+        setting = J12_SETTINGS.get(action) if self.client.j12 else None
+        if setting:
+            field, codes = setting
+            expected = codes[value] if codes else value
+        delays = (0.4, 1, 1.5, 2) if self.client.j12 else (0, 1, 1)
         reported = None
         try:
             async with asyncio.timeout(8):
@@ -168,26 +180,26 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                         seconds=3 if after.active or after.has_task else 10
                     )
                     self.async_set_updated_data(after)
-                    if j12_mode:
-                        reported = after.mop_mode
-                        _TIMING.debug("J12 mode requested=%d reported=%s", CLEAN_MODES[value], reported)
-                        if reported == CLEAN_MODES[value]:
+                    if setting:
+                        reported = getattr(after, field)
+                        _TIMING.debug("J12 %s requested=%s reported=%s", action, expected, reported)
+                        if reported == expected:
                             return True
                     elif _observed_transition(action, value, before, after):
                         _LOGGER.debug(
-                            "Command %s verified by status transition after missing acknowledgement",
+                            "Command %s verified by status transition",
                             action,
                         )
                         return True
         except TimeoutError:
             pass
-        if j12_mode:
-            current = next((name for name, code in CLEAN_MODES.items() if code == reported), None)
-            detail = (f"Robot still reports {current.replace('_', ' ')}."
-                      if current else "No valid mode readback. Check the robot before retrying.")
-            raise HomeAssistantError(f"Could not confirm {value.replace('_', ' ')}. {detail}")
+        if setting:
+            current = next((name for name, code in codes.items() if code == reported), None) if codes else reported
+            detail = (f"Robot still reports {str(current).replace('_', ' ')}."
+                      if current is not None else f"No valid {action} readback. Check the robot before retrying.")
+            raise HomeAssistantError(f"Could not confirm {action} {str(value).replace('_', ' ')}. {detail}")
         _LOGGER.debug(
-            "Command %s could not be verified after missing acknowledgement", action
+            "Command %s could not be verified", action
         )
         return False
 
@@ -250,7 +262,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         if self.client.j12:
             if self._write_lock.locked():
                 raise ServiceValidationError("J12 command in progress")
-            async with self._write_lock:
+            async with self._write_lock, self._poll_lock:
                 return await self._clean_rooms(rooms, repeats)
         return await self._clean_rooms(rooms, repeats)
 
@@ -269,19 +281,11 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         if status.mop_mode is None or status.mop_mode not in range(4):
             raise ServiceValidationError("Choose a supported cleaning mode first")
         water = status.water - 100 if status.water >= 100 else status.water
+        write = self.client.clean_rooms(rooms, repeats, mode=status.mop_mode, fan=status.fan, water=water)
+        if self.client.j12:
+            return await self._verify_j12_write("rooms", None, write)
         try:
-            await self.client.clean_rooms(
-                rooms, repeats, mode=status.mop_mode, fan=status.fan, water=water
-            )
-            if self.client.j12:
-                if not await self._confirm_outcome("rooms", None, status):
-                    raise HomeAssistantError("J12 room start unconfirmed; check robot before retrying")
-                return
-        except EurekaOutcomeUnknownError as err:
-            if self.client.j12 and await self._confirm_outcome("rooms", None, status):
-                return
-            await self.async_request_refresh()
-            raise HomeAssistantError(str(err)) from err
+            await write
         except EurekaError as err:
             await self.async_request_refresh()
             raise HomeAssistantError(str(err)) from err
