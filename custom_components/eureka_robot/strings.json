@@ -300,10 +300,23 @@
       }
     }
   },
+  "issues": {
+    "room_review": {
+      "title": "Review rooms on {name}",
+      "description": "The active map or room IDs changed. Check map {map_id} in the Eureka integration settings, then review the vacuum’s area assignments and automations. Existing IDs still work and may refer to different rooms."
+    }
+  },
   "options": {
-    "abort": {"no_rooms": "Room list unavailable. Try again after the next refresh."},
+    "abort": {
+      "no_rooms": "No stable room list. Open settings again to retry. Your labels are unchanged.",
+      "empty_map": "This map has no rooms. Reopen settings after the map is ready.",
+      "rooms_changed": "The map or room IDs changed while editing. Reopen settings to review the current rooms."
+    },
     "step": {
-      "room_names": {"title": "Local room names"},
+      "room_names": {
+        "title": "Review local room names",
+        "description": "Active map: {map_id} · Last reviewed: {previous}\n\nNew IDs: {added} · Removed: {removed} · Reappeared: {reused}\n\nCheck IDs against the app after splits, merges or renames. The robot sends IDs only. Clear a field to remove its label. Home Assistant area names take priority. Review area assignments and automations separately; saving does not change them."
+      },
       "init": {
         "title": "Cloud map (experimental)",
         "description": "Shows the live map from the Eureka cloud; robot control stays local. Cloud map is currently {state}.",

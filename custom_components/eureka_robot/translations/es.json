@@ -300,10 +300,23 @@
       }
     }
   },
+  "issues": {
+    "room_review": {
+      "title": "Revisa las habitaciones de {name}",
+      "description": "El mapa activo o los IDs han cambiado. Comprueba el mapa {map_id} en los ajustes de Eureka, las asignaciones de áreas y las automatizaciones. Los IDs existentes siguen funcionando y pueden corresponder a otras habitaciones."
+    }
+  },
   "options": {
-    "abort": {"no_rooms": "Habitaciones no disponibles. Vuelve a intentarlo después de la actualización."},
+    "abort": {
+      "no_rooms": "No se pudo confirmar la lista. Vuelve a abrir los ajustes. Los nombres se conservan.",
+      "empty_map": "Este mapa no tiene habitaciones. Vuelve a abrir los ajustes cuando el mapa esté listo.",
+      "rooms_changed": "El mapa o los IDs cambiaron durante la edición. Vuelve a abrir los ajustes."
+    },
     "step": {
-      "room_names": {"title": "Nombres locales de habitaciones"},
+      "room_names": {
+        "title": "Revisar nombres locales de habitaciones",
+        "description": "Mapa activo: {map_id} · Último revisado: {previous}\n\nIDs nuevos: {added} · Eliminados: {removed} · Reaparecidos: {reused}\n\nComprueba los IDs en la aplicación tras dividir, unir o renombrar habitaciones. El robot solo envía IDs. Deja un campo vacío para borrar su nombre. Los nombres de áreas de Home Assistant tienen prioridad. Revisa las áreas y las automatizaciones por separado; guardar no las modifica."
+      },
       "init": {
         "title": "Mapa en la nube (experimental)",
         "description": "Muestra el mapa en vivo desde la nube de Eureka; el control del robot sigue siendo local. El mapa en la nube está {state}.",

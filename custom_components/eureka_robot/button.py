@@ -50,4 +50,4 @@ class EurekaRoomButton(EurekaEntity, ButtonEntity):
         room = self.coordinator.selected_room
         if room not in self.coordinator.rooms:
             raise ServiceValidationError("Pick a room in the Room select first")
-        await self.coordinator.clean_rooms([room], 1)
+        await self.coordinator.clean_rooms([room], 1, from_selector=True)

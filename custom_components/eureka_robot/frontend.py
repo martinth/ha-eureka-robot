@@ -7,7 +7,7 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN, VERSION
 
 CARD_PATH = f"/{DOMAIN}/eureka-robot-card.js"
-CARD_URL = f"{CARD_PATH}?v={VERSION}"
+CARD_URL = f"{CARD_PATH}?v={VERSION}&rooms=2"
 
 
 async def async_register_card_resource(hass: HomeAssistant) -> None:

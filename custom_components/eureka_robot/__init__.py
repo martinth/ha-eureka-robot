@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service import async_register_platform_entity_service
 
 from .cloud import (
@@ -33,6 +34,7 @@ from .const import DOMAIN, J12, PLATFORMS
 from .coordinator import EurekaCoordinator, order_store
 from .frontend import CARD_PATH, CARD_URL, async_register_card_resource
 from .protocol.client import EurekaClient
+from .rooms import room_store
 from .util import is_mac, mac_for_host
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,6 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     client = EurekaClient(entry.data[CONF_HOST], j12=entry.data.get("model") == J12)
     coordinator = EurekaCoordinator(hass, entry, client)
     if client.j12:
+        coordinator.room_warnings = True
         coordinator.pending_order = await coordinator.order_store.async_load()
     await coordinator.async_config_entry_first_refresh()
     await _async_migrate_unique_id_to_mac(hass, entry)
@@ -131,6 +134,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if entry.data.get("model") == J12:
         await order_store(hass, entry).async_remove()
+        await room_store(hass, entry).async_remove()
+        ir.async_delete_issue(hass, DOMAIN, f"room_review_{entry.entry_id}")
     await hass.async_add_executor_job(_remove_file, certificate_path(hass, entry.entry_id))
 
 

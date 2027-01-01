@@ -25,6 +25,8 @@ class EurekaClient:
             frame = await self.transport.request(ROOMS)
             rooms = decode_rooms(frame)
             self.selection = None
+            if self.j12 and len(rooms) != frame[13]:
+                raise EurekaProtocolError("Incomplete J12 room list")
             if self.j12 and frame[11] == 1 and len(rooms) == frame[13]:
                 ordered = sorted((frame[i+4], frame[i]) for i in range(15, 15+5*frame[13], 5)
                                  if frame[i+4])

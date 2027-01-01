@@ -107,6 +107,10 @@ For separate steps, use `eureka_robot.set_room_order` with just `rooms` to save 
 
 ## Rooms
 
+**J12 Ultra:** Open **Settings → Devices & services → Eureka Robot → Configure** to refresh the active map and edit labels. Existing labels are associated with the first map seen after upgrade. Check that map before relying on them. Each map keeps its own labels. Clear a field to fall back to `Room N`. A Home Assistant area assignment overrides the local label.
+
+After a map switch, split or merge, check **Repairs** and the card. Settings list new, removed and reappearing IDs. A removed ID that returns needs a new label. Saving acknowledges the review; it leaves area mappings and automations untouched. **Automations can still target any current ID**, even if it now represents another room. Review the vacuum’s area mapping and your automations separately. Local queries cannot detect app renames or IDs replaced between refreshes without an observed ID change. A temporary read failure keeps the last known labels.
+
 The robot only reports room numbers locally, so rooms start as `Room 1`, `Room 2`, and so on. If you enabled the **Live map** below and signed in with your Eureka account, rooms take the names you gave them in the Eureka app automatically. Otherwise, or if you prefer your own names, map them to your Home Assistant areas once (areas take priority over app names):
 
 1. **Find which number is which room:** pick a room in the **Room** select and press **Clean room**. Watch where the robot goes, then dock it.
@@ -302,6 +306,10 @@ Con el J12 en reposo en la base, usa `eureka_robot.set_room_order` con `rooms` p
 `eureka_robot.clean_rooms_in_order` guarda y verifica el orden antes de iniciar la limpieza. Acepta `rooms`, `repeats` y `restore_order` (por defecto `true`). Al volver a la base se restaura el orden anterior salvo si han cambiado el mapa, los IDs o el orden guardado. Usa `restore_order: false` para conservar el nuevo orden.
 
 ## Habitaciones
+
+**J12 Ultra:** En **Ajustes → Dispositivos y servicios → Eureka Robot → Configurar**, actualiza las habitaciones y edita los nombres de cada mapa. Comprueba los nombres existentes en el primer mapa detectado tras actualizar. Las áreas de Home Assistant tienen prioridad. Deja un campo vacío para borrar su nombre local.
+
+Tras cambiar de mapa, dividir o unir habitaciones, revisa las reparaciones, la tarjeta y los IDs nuevos, eliminados o reaparecidos. Guardar no cambia las áreas ni las automatizaciones. **Las automatizaciones pueden seguir usando cualquier ID actual**, aunque corresponda a otra habitación. Revisa las áreas y automatizaciones por separado. Los cambios de nombre y la reutilización de IDs entre consultas pueden pasar inadvertidos. Un fallo de lectura temporal conserva los nombres.
 
 Localmente el robot solo reporta números de habitación, así que al principio aparecen como `Room 1`, `Room 2`, etc. Si activaste el **Mapa en vivo** de abajo e iniciaste sesión con tu cuenta de Eureka, las habitaciones toman automáticamente los nombres que les pusiste en la app de Eureka. Si no, o si prefieres tus propios nombres, asígnalas a tus áreas de Home Assistant una sola vez (las áreas tienen prioridad sobre los nombres de la app):
 

@@ -13,8 +13,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import DOMAIN
 from .protocol.commands import CLEAN_MODES, FAN_LEVELS, DRYING_PROGRAMS, J12_WASH_PRESETS, MOP_WASH_AREAS
 from .protocol.commands import clean_rooms_frame, room_order_frame
-from .protocol.errors import EurekaCommandError, EurekaError, EurekaOutcomeUnknownError
+from .protocol.errors import EurekaCommandError, EurekaError, EurekaOutcomeUnknownError, EurekaProtocolError
 from .protocol.status import WATER_SHORTAGE, Status
+from .rooms import RoomHistory
 
 _LOGGER = logging.getLogger(__name__)
 _TIMING = logging.getLogger("custom_components.eureka_robot.timing")
@@ -57,6 +58,8 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         self._poll_lock = asyncio.Lock()
         self.failures = 0
         self.rooms = {}
+        self.room_history = RoomHistory(hass, entry) if client.j12 else None
+        self.room_warnings = False
         self.selected_room = None
         self._rooms_updated = 0.0
         self._settings_updated = 0.0
@@ -82,6 +85,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                 raise UpdateFailed(str(err)) from err
             return self.data
         self.failures = 0
+        previous_room_refresh = self._rooms_updated
         if self.pending_order and not self.pending_order.get("rejected") and _order_ready(status):
             try:
                 await self._restore_order()
@@ -108,13 +112,18 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             self.data is not None
             and self.data.has_task is True
             and status.has_task is False
+            and previous_room_refresh == self._rooms_updated
         )
         if time.monotonic() - self._rooms_updated >= (60 if self.client.j12 else 600) or finished:
             self._rooms_updated = time.monotonic()
             try:
-                self.rooms = await self.client.rooms()
+                if self.client.j12:
+                    await self._refresh_rooms()
+                else:
+                    self.rooms = await self.client.rooms()
             except EurekaError:
-                self.rooms = {}
+                if not self.client.j12:
+                    self.rooms = {}
                 _LOGGER.debug("Optional local room query unavailable")
         self.update_interval = timedelta(
             seconds=3 if status.active or status.has_task else 10
@@ -294,6 +303,48 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             await asyncio.sleep(RECHECK_INTERVAL)
         return status
 
+    async def refresh_rooms(self):
+        """Refresh from the options flow without racing polling or room commands."""
+        async with self._poll_lock:
+            await self._refresh_rooms()
+            self.async_update_listeners()
+
+    async def _refresh_rooms(self, *, verify_order=False):
+        try:
+            map_id = await self.client.active_map()
+            rooms = await self.client.rooms()
+            if not rooms:
+                # Require a second valid empty reply before retiring every label.
+                if await self.client.rooms():
+                    raise EurekaProtocolError("Inconsistent J12 room lists")
+            if verify_order:
+                order = self.client.selection
+                if not rooms or order is None or len(order) > 10 or await self.client.order_enabled() != bool(order):
+                    raise EurekaProtocolError("Cannot verify J12 room ranks and order switch")
+                status = await self.client.status()
+                if not _order_ready(status):
+                    raise ServiceValidationError("Room ordering requires a docked, idle J12")
+            if await self.client.active_map() != map_id:
+                raise EurekaProtocolError("No stable J12 room list")
+        except EurekaError:
+            self.client.selection = None
+            raise
+        await self._accept_rooms(map_id, rooms)
+        if verify_order:
+            return (map_id, sorted(rooms)), order, status
+
+    async def _accept_rooms(self, map_id, rooms):
+        history = self.room_history
+        changed = history.map_id != str(map_id) or self.rooms.keys() != rooms.keys()
+        await history.observe(map_id, rooms)
+        if changed:
+            self.selected_room = None
+            if self.room_warnings:
+                history.warn()
+        self.rooms = rooms
+        self.app_room_names = history.labels()
+        self._rooms_updated = time.monotonic()
+
     def room_names(self):
         """Room labels: HA area the user mapped > name set in the app > "Room N"."""
         names = {room: self.app_room_names.get(room) or f"Room {room}" for room in self.rooms}
@@ -320,17 +371,7 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         }
 
     async def _read_order(self):
-        map_id = await self.client.active_map()
-        self.rooms = await self.client.rooms()
-        order = self.client.selection
-        if not self.rooms or order is None or len(order) > 10 or await self.client.order_enabled() != bool(order):
-            raise HomeAssistantError("Cannot verify J12 room ranks and order switch")
-        status = await self.client.status()
-        if not _order_ready(status):
-            raise ServiceValidationError("Room ordering requires a docked, idle J12")
-        if await self.client.active_map() != map_id:
-            raise HomeAssistantError("J12 map changed during room query")
-        return (map_id, sorted(self.rooms)), order, status
+        return await self._refresh_rooms(verify_order=True)
 
     async def _save_order(self, pending):
         if pending:
@@ -409,21 +450,23 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
             finally:
                 self.async_update_listeners()
 
-    async def clean_rooms(self, rooms, repeats):
+    async def clean_rooms(self, rooms, repeats, *, from_selector=False):
         if self.client.j12:
             if self._write_lock.locked():
                 raise ServiceValidationError("J12 command in progress")
             async with self._write_lock, self._poll_lock:
-                return await self._clean_rooms(rooms, repeats)
+                return await self._clean_rooms(rooms, repeats, from_selector=from_selector)
         return await self._clean_rooms(rooms, repeats)
 
-    async def _clean_rooms(self, rooms, repeats):
+    async def _clean_rooms(self, rooms, repeats, *, from_selector=False):
         if self.client.j12:
             try:
-                self.rooms = await self.client.rooms()
+                await self._refresh_rooms()
                 self.async_set_updated_data(await self.client.status())
             except EurekaError as err:
                 raise HomeAssistantError("Cannot verify J12 rooms and state") from err
+            if from_selector and rooms != [self.selected_room]:
+                raise ServiceValidationError("Room selection changed. Pick a room again")
             if self.data.has_task is not False or self.data.work_status not in (2, 4, 7, 10, 18) or self.data.station_status not in (0, 1, 4, 5, 7, 8):
                 raise ServiceValidationError("J12 is busy or its task state is unknown")
         if not self.rooms or any(room not in self.rooms for room in rooms):

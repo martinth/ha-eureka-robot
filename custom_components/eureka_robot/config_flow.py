@@ -240,8 +240,12 @@ class EurekaConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _add_robot(self, host, model):
         if model == J12:
             self._discovered_host = host
+            client = EurekaClient(host, j12=True)
             try:
-                self._room_ids = list(await EurekaClient(host).rooms())
+                self._room_map = await client.active_map()
+                self._room_ids = sorted(await client.rooms())
+                if await client.active_map() != self._room_map:
+                    self._room_ids = []
             except EurekaError:
                 self._room_ids = []
             if self._room_ids:
@@ -258,7 +262,8 @@ class EurekaConfigFlow(ConfigFlow, domain=DOMAIN):
                  if (name := user_input.get(f"Room {i}", "").strip())}
         return self.async_create_entry(
             title=f"Eureka {J12}",
-            data={CONF_HOST: self._discovered_host, "model": J12, "room_names": names},
+            data={CONF_HOST: self._discovered_host, "model": J12, "room_names": names,
+                  "room_map": str(self._room_map), "room_ids": self._room_ids},
         )
 
     async def async_step_user(self, user_input=None):
@@ -275,19 +280,7 @@ class EurekaOptionsFlow(OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         if self.config_entry.data.get("model") == J12:
-            coordinator = self.config_entry.runtime_data
-            if user_input is not None:
-                names = {key.split()[-1]: name.strip() for key, name in user_input.items() if name.strip()}
-                return self.async_create_entry(title="", data={"room_names": names})
-            if not coordinator.rooms:
-                return self.async_abort(reason="no_rooms")
-            return self.async_show_form(
-                step_id="room_names",
-                data_schema=vol.Schema({
-                    vol.Optional(f"Room {i}", default=coordinator.app_room_names.get(i, "")): str
-                    for i in coordinator.rooms
-                }),
-            )
+            return await self.async_step_room_names(user_input)
         enabled = bool(self.config_entry.options.get(CONF_CLOUD_MAP))
         menu = ["sign_in", "certificate"] + (["disable"] if enabled else [])
         return self.async_show_menu(
@@ -297,7 +290,36 @@ class EurekaOptionsFlow(OptionsFlow):
         )
 
     async def async_step_room_names(self, user_input=None):
-        return await self.async_step_init(user_input)
+        coordinator = self.config_entry.runtime_data
+        try:
+            await coordinator.refresh_rooms()
+        except EurekaError:
+            return self.async_abort(reason="no_rooms")
+        if not coordinator.rooms:
+            return self.async_abort(reason="empty_map")
+        history = coordinator.room_history
+        snapshot = (history.map_id, history.current["revision"])
+        if user_input is not None:
+            if self._snapshot != snapshot:
+                return self.async_abort(reason="rooms_changed")
+            names = {str(i): name for i in coordinator.rooms
+                     if (name := user_input.get(f"Room {i}", "").strip())}
+            return self.async_create_entry(title="", data=history.options(names))
+        self._snapshot = snapshot
+        changes = history.changes()
+        return self.async_show_form(
+            step_id="room_names",
+            description_placeholders={
+                "map_id": history.map_id,
+                "previous": history.previous_map,
+                **{k: ", ".join(map(str, changes[k])) or "—" for k in ("added", "removed", "reused")},
+            },
+            data_schema=vol.Schema({
+                vol.Optional(f"Room {i}", description={
+                    "suggested_value": coordinator.app_room_names.get(i, "")
+                }): str for i in sorted(coordinator.rooms)
+            }),
+        )
 
     async def async_step_sign_in(self, user_input=None):
         """Log in once to fetch the certificate. The password is never stored."""

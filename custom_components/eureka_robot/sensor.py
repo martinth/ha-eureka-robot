@@ -67,7 +67,7 @@ class EurekaSensor(EurekaEntity, SensorEntity):
         status = self.coordinator.data
         if self.key == "selected_rooms":
             selection = self.coordinator.client.selection
-            if selection is None or not self.coordinator.rooms:
+            if selection is None or not self.coordinator.rooms or not set(selection) <= self.coordinator.rooms.keys():
                 return None
             names = self.coordinator.room_names()
             return (" → ".join(names[i] for i in selection) or "None")[:255]

@@ -274,13 +274,19 @@ class EurekaRobotFullCard extends HTMLElement {
       box.querySelector('.map-note').textContent=m.cloud_connected===false?'Cloud map offline · showing the last map':'Tap rooms on the map to select them';
     }
     const rooms=s?.attributes.rooms;
+    if(s?.attributes.room_map_id != null) {
+      const signature=JSON.stringify([s.attributes.room_map_id,rooms]);
+      if(this._roomSignature!==signature)this._rooms.clear();
+      this._roomSignature=signature;
+    }
     if(rooms && Object.keys(rooms).length) {
       const section=root.querySelector('[data-panel="rooms"]');section.hidden=false;
       for(const id of [...this._rooms]) if(!(id in rooms))this._rooms.delete(id);
       const appSelection=entity('selected_rooms');
       if(appSelection) {
         const selected=known(appSelection)?appSelection.state:'Unavailable';
-        section.querySelector('.helper').textContent=`Eureka app selection: ${selected}. Choose rooms below for the next job. The robot’s current room is unknown.`;
+        const warning=s.attributes.room_review?'Map or room IDs changed. Review room labels, areas and automations. ':'';
+        section.querySelector('.helper').textContent=`${warning}Eureka app selection: ${selected}. Choose rooms below for the next job. The robot’s current room is unknown.`;
       }
       section.querySelector('.panel-status>span').textContent=this._rooms.size?`${this._rooms.size} selected`:'Select rooms';
       for(const [id,name] of Object.entries(rooms)) {

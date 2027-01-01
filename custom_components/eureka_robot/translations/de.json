@@ -1,4 +1,31 @@
 {
+  "config": {
+    "step": {
+      "room_names": {
+        "title": "Lokale Raumnamen",
+        "description": "Namen für bekannte Raum-IDs der aktuellen Karte eingeben. Unbekannte Räume leer lassen."
+      }
+    }
+  },
+  "issues": {
+    "room_review": {
+      "title": "Räume von {name} überprüfen",
+      "description": "Die aktive Karte oder die Raum-IDs haben sich geändert. Prüfe Karte {map_id} in den Einstellungen der Eureka-Integration, die Bereichszuordnungen und deine Automatisierungen. Bestehende IDs funktionieren weiterhin und können jetzt andere Räume bezeichnen."
+    }
+  },
+  "options": {
+    "abort": {
+      "no_rooms": "Die Raumliste konnte nicht bestätigt werden. Öffne die Einstellungen erneut. Die Namen bleiben erhalten.",
+      "empty_map": "Diese Karte enthält keine Räume. Öffne die Einstellungen erneut, sobald die Karte fertig ist.",
+      "rooms_changed": "Die Karte oder die Raum-IDs haben sich während der Bearbeitung geändert. Öffne die Einstellungen erneut."
+    },
+    "step": {
+      "room_names": {
+        "title": "Lokale Raumnamen prüfen",
+        "description": "Aktive Karte: {map_id} · Zuletzt geprüft: {previous}\n\nNeue IDs: {added} · Entfernt: {removed} · Wieder aufgetaucht: {reused}\n\nPrüfe die IDs nach dem Teilen, Zusammenlegen oder Umbenennen in der App. Der Roboter meldet nur IDs. Leere ein Feld, um den Namen zu löschen. Bereichsnamen aus Home Assistant haben Vorrang. Prüfe Bereiche und Automatisierungen separat. Sie bleiben beim Speichern unverändert."
+      }
+    }
+  },
   "services": {
     "set_room_order": {
       "name": "Raumreihenfolge festlegen",

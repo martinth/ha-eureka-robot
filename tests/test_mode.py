@@ -19,6 +19,7 @@ from custom_components.eureka_robot.protocol.errors import EurekaConnectionError
 from custom_components.eureka_robot.protocol.frame import build_frame
 from custom_components.eureka_robot.protocol.status import decode_status
 from custom_components.eureka_robot.protocol.transport import _J12_GAP
+from custom_components.eureka_robot.rooms import RoomHistory
 
 
 def status(mode, *, fan=2, water=2, work=18, task=0):
@@ -27,6 +28,9 @@ def status(mode, *, fan=2, water=2, work=18, task=0):
     body[34] = mode
     body[3], body[8], body[10], body[37] = work, fan, water, task
     return build_frame(body, 3)
+
+
+MAP = build_frame(bytes.fromhex("aa 01 20 01 02 01 04 01 00"), 3)
 
 
 class ModeTests(unittest.IsolatedAsyncioTestCase):
@@ -44,10 +48,120 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         await self.enterAsyncContext(server)
         client = EurekaClient("127.0.0.1", j12=True)
         client.transport.port = server.sockets[0].getsockname()[1]
-        self.coordinator = EurekaCoordinator(hass, Mock(data={}, options={}), client)
+        self.entry = Mock(entry_id="lab", data={}, options={})
+        self.coordinator = EurekaCoordinator(hass, self.entry, client)
         self.coordinator.data = decode_status(status(0))
         self.coordinator._rooms_updated = time.monotonic()
         self.coordinator._wash_updated = time.monotonic()
+
+    async def test_room_changes_and_reused_id_survive_restart(self):
+        c = self.coordinator
+        self.entry.data["room_names"] = {"7": "Lab", "9": "Office"}
+        await c._accept_rooms(2, {7: "", 9: ""})
+        c.selected_room = 9
+        await c._accept_rooms(2, {7: "", 12: ""})
+        self.assertIsNone(c.selected_room)
+        self.assertEqual(c.app_room_names, {7: "Lab"})
+        self.assertEqual(c.room_history.changes(), {
+            "map_changed": False, "added": [12], "removed": [9], "reused": [],
+        })
+        c.room_history = RoomHistory(c.hass, self.entry)
+        await c._accept_rooms(2, {7: "", 9: ""})
+        self.assertEqual(c.app_room_names, {7: "Lab"})
+        self.assertEqual(c.room_history.changes()["reused"], [9])
+        self.entry.options = c.room_history.options({"9": "New"})
+        await c._accept_rooms(2, {7: "", 9: ""})
+        self.assertFalse(any(c.room_history.changes().values()))
+        self.assertEqual(c.app_room_names, {9: "New"})
+
+    async def test_same_ids_on_other_map_have_independent_labels(self):
+        c = self.coordinator
+        self.entry.options = {"room_names": {"7": "Lab"}}
+        await c._accept_rooms(2, {7: ""})
+        c.selected_room = 7
+        await c._accept_rooms(3, {7: ""})
+        self.assertIsNone(c.selected_room)
+        self.assertTrue(c.room_history.changes()["map_changed"])
+        self.assertEqual(c.app_room_names, {})
+        self.entry.options = c.room_history.options({"7": "Other"})
+        await c._accept_rooms(2, {7: ""})
+        self.assertEqual(c.app_room_names, {7: "Lab"})
+        await c._accept_rooms(3, {7: ""})
+        self.assertEqual(c.app_room_names, {7: "Other"})
+
+    async def test_split_then_merge_back_preserves_original_labels(self):
+        c = self.coordinator
+        self.entry.data["room_names"] = {"7": "Lab", "9": "Office"}
+        original = {7: "", 9: ""}
+        await c._accept_rooms(2, original)
+        await c._accept_rooms(2, {**original, 8: ""})
+        self.assertEqual(c.room_history.changes()["added"], [8])
+        self.assertNotIn(8, c.app_room_names)
+        c.selected_room = 8
+        await c._accept_rooms(2, original)
+        self.assertIsNone(c.selected_room)
+        self.assertFalse(any(c.room_history.changes().values()))
+        self.assertEqual(c.app_room_names, {7: "Lab", 9: "Office"})
+
+    async def test_room_failure_keeps_labels_and_does_not_send_stale_command(self):
+        c = self.coordinator
+        self.entry.data["room_names"] = {"7": "Lab"}
+        await c._accept_rooms(2, {7: ""})
+        c.selected_room = 7
+        c.client.transport.attempts = 1
+        c._rooms_updated = 0
+        self.replies = [status(0), MAP, build_frame(bytes.fromhex("aa 01 28 00 00"), 3)]
+        await c.async_refresh()
+        self.assertEqual(c.app_room_names, {7: "Lab"})
+        self.assertEqual(c.selected_room, 7)
+        self.assertFalse(any(c.room_history.changes().values()))
+        self.replies = [MAP, build_frame(bytes.fromhex("aa 01 28 01 00 09 01 02 02 00"), 3), MAP, status(0)]
+        with self.assertRaisesRegex(HomeAssistantError, "current local room list"):
+            await c.clean_rooms([7], 1)
+        self.assertIsNone(c.selected_room)
+        self.assertEqual(self.writes, [])
+
+    async def test_room_warning_allows_current_ids(self):
+        c = self.coordinator
+        await c._accept_rooms(2, {7: ""})
+        rooms = build_frame(bytes.fromhex("aa 01 28 01 00 09 01 02 02 00"), 3)
+        self.replies = [MAP, rooms, MAP, status(0), status(0, work=5, task=1)]
+        await c.clean_rooms([9], 1)
+        self.assertEqual(c.room_history.changes()["removed"], [7])
+        self.assertEqual(self.writes, [3])
+
+    async def test_confirmed_empty_map_retires_labels(self):
+        c = self.coordinator
+        self.entry.data["room_names"] = {"7": "Lab"}
+        await c._accept_rooms(2, {7: ""})
+        c.selected_room = 7
+        empty = build_frame(bytes.fromhex("aa 01 28 00 00"), 3)
+        self.replies = [MAP, empty, empty, MAP]
+        await c.refresh_rooms()
+        self.assertEqual(c.rooms, {})
+        self.assertIsNone(c.selected_room)
+        await c._accept_rooms(2, {7: ""})
+        self.assertEqual(c.app_room_names, {})
+        self.assertEqual(c.room_history.changes()["reused"], [7])
+
+    async def test_room_order_check_rejects_mid_read_map_change(self):
+        self.order_reads([7])
+        self.replies[-1] = build_frame(bytes.fromhex("aa 01 20 01 03 02 04 03 00"), 3)
+        with self.assertRaisesRegex(HomeAssistantError, "stable J12"):
+            await self.coordinator.set_room_order([7], repeats=1)
+        self.assertEqual(self.writes, [])
+        self.assertIsNone(self.coordinator.client.selection)
+
+    async def test_room_button_rejects_stale_selection_on_map_switch(self):
+        c = self.coordinator
+        await c._accept_rooms(3, {7: ""})
+        c.selected_room = 7
+        rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
+        self.replies = [MAP, rooms, MAP, status(0)]
+        with self.assertRaisesRegex(HomeAssistantError, "selection changed"):
+            await c.clean_rooms([7], 1, from_selector=True)
+        self.assertIsNone(c.selected_room)
+        self.assertEqual(self.writes, [])
 
     def order_reads(self, *orders, map_id=2):
         self.enterContext(patch.dict(_J12_GAP, dict.fromkeys(_J12_GAP, 0)))
@@ -137,7 +251,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         c = self.coordinator
         self.enterContext(patch.dict(_J12_GAP, dict.fromkeys(_J12_GAP, 0)))
         rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
-        self.replies = [rooms, status(1), status(1, work=11), status(1, work=11), status(1, work=7)]
+        self.replies = [MAP, rooms, MAP, status(1), status(1, work=11), status(1, work=11), status(1, work=7)]
         launch = asyncio.create_task(c.clean_rooms([7], 1))
         async with asyncio.timeout(3):
             while c.data.work_status != 11:
@@ -302,21 +416,21 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
     async def test_room_start_with_uncertain_ack(self):
         self.ack = build_frame(bytes.fromhex("aa 01 03 01"))
         rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
-        self.replies = [rooms, status(0), status(0, work=5, task=1)]
+        self.replies = [MAP, rooms, MAP, status(0), status(0, work=5, task=1)]
         await self.coordinator.clean_rooms([7], 1)
-        self.assertEqual(self.requests, [0x28, 1, 3, 1])
+        self.assertEqual(self.requests, [0x20, 0x28, 0x20, 1, 3, 1])
         self.assertEqual(self.writes, [3])
 
     async def test_room_launch_waits_through_relocation(self):
         rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
-        self.replies = [rooms, status(1)] + [status(1, work=11)] * 6 + [status(1, work=5, task=1)]
+        self.replies = [MAP, rooms, MAP, status(1)] + [status(1, work=11)] * 6 + [status(1, work=5, task=1)]
         await self.coordinator.clean_rooms([7], 1)
         self.assertEqual(self.writes, [3])
         self.assertEqual(self.coordinator.data.work_status, 5)
 
     async def test_ordered_rooms_ignore_app_selection_and_use_fresh_settings(self):
         rooms = build_frame(bytes.fromhex("aa 01 28 02 00 07 01 02 02 01 09 01 02 02 00"), 3)
-        self.replies = [rooms, status(1, fan=3, water=1), status(1, work=5, task=1)]
+        self.replies = [MAP, rooms, MAP, status(1, fan=3, water=1), status(1, work=5, task=1)]
         await self.coordinator.clean_rooms([9, 7], 1)
         self.assertEqual(self.coordinator.client.selection, [7])
         self.assertEqual(self.payloads, [bytes.fromhex(
@@ -336,7 +450,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_room_launches_send_one_write_without_ack(self):
         rooms = build_frame(bytes.fromhex("aa 01 28 01 00 07 01 02 02 00"), 3)
-        self.replies = [rooms, status(1), status(1, work=5, task=1)]
+        self.replies = [MAP, rooms, MAP, status(1), status(1, work=5, task=1)]
         first = asyncio.create_task(self.coordinator.clean_rooms([7], 1))
         await asyncio.wait_for(self.sent.wait(), 3)
         with self.assertRaisesRegex(HomeAssistantError, "command in progress"):

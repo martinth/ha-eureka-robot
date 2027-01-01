@@ -62,8 +62,16 @@ class EurekaVacuum(EurekaEntity, StateVacuumEntity):
 
     @property
     def extra_state_attributes(self):
+        history = self.coordinator.room_history
+        review = {}
+        if history and history.map_id:
+            review["room_map_id"] = history.map_id
+            changes = history.changes()
+            if any(changes.values()):
+                review["room_review"] = changes
         return {
             **self._attr_extra_state_attributes,
+            **review,
             "rooms": self.coordinator.room_names(),
             **self._picture_attributes(),
         }
