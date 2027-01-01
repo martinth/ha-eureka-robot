@@ -12,7 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import DOMAIN
 from .protocol.commands import CLEAN_MODES, FAN_LEVELS, DRYING_PROGRAMS, J12_WASH_PRESETS, MOP_WASH_AREAS
-from .protocol.commands import clean_rooms_frame, room_order_frame
+from .protocol.commands import clean_rooms_frame, room_order_frame, FINE_MOPPING, CARPET_POLICY
 from .protocol.errors import EurekaCommandError, EurekaError, EurekaOutcomeUnknownError, EurekaProtocolError
 from .protocol.status import WATER_SHORTAGE, Status
 from .rooms import RoomHistory
@@ -23,6 +23,7 @@ STATION_ACTIONS = {"wash", "stop_washing", "station_clean", "empty", "dry", "sto
 J12_SETTINGS = {"mode": ("mop_mode", CLEAN_MODES), "fan": ("fan", FAN_LEVELS), "water": ("water", None)}
 RECHECK_INTERVAL = 2
 RECHECK_ATTEMPTS = 15
+PREFERENCE_VALUES = {"fine_mopping": FINE_MOPPING, "carpet_policy": CARPET_POLICY}
 
 
 def order_store(hass, entry):
@@ -63,6 +64,8 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         self.selected_room = None
         self._rooms_updated = 0.0
         self._settings_updated = 0.0
+        self.preferences = None
+        self.fine_mopping = None
         self._wash_updated = 0.0
         self.drying_program = None
         self.mop_wash = None
@@ -91,6 +94,16 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                 await self._restore_order()
             except (EurekaError, HomeAssistantError) as err:
                 _LOGGER.warning("J12 room order restoration incomplete: %s", err)
+        if self.client.j12 and _order_ready(status) and time.monotonic() - self._settings_updated >= 60:
+            self._settings_updated = time.monotonic()
+            try:
+                if self.preferences is None:
+                    self.preferences = await self.client.cleaning_preferences()
+                if "fine_mopping" in self.preferences:
+                    self.fine_mopping = await self.client.fine_mopping()
+            except EurekaError:
+                self.fine_mopping = None
+                _LOGGER.debug("Optional J12 preference query unavailable")
         if not self.client.j12 and status.auto_drying is not None and time.monotonic() - self._settings_updated >= 60:
             self._settings_updated = time.monotonic()
             try:
@@ -130,15 +143,50 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
         )
         return status
 
+    async def _set_preference(self, action, value):
+        if action in PREFERENCE_VALUES:
+            valid = type(value) is int and value in PREFERENCE_VALUES[action].values()
+        else:
+            valid = type(value) is bool
+        if not valid:
+            raise ServiceValidationError("Invalid J12 preference value")
+        try:
+            status = await self.client.status()
+            self.async_set_updated_data(status)
+            if not _order_ready(status):
+                raise ServiceValidationError("Change cleaning preferences while docked and idle")
+            if action == "fine_mopping":
+                self.fine_mopping = current = await self.client.fine_mopping()
+                self.async_update_listeners()
+            else:
+                current = getattr(status, action)
+        except EurekaError as err:
+            if action == "fine_mopping":
+                self.fine_mopping = None
+                self._settings_updated = 0.0
+                self.async_update_listeners()
+            raise HomeAssistantError("Cannot verify current cleaning preferences") from err
+        if current is None:
+            raise ServiceValidationError("Unknown or conflicting J12 preference state")
+        if current == value:
+            return
+        payload = (current, value) if action == "carpet_policy" else value
+        await self._verify_j12_write(action, value, self.client.command(action, payload))
+
     async def command(self, action, value=None):
         if self.client.j12:
-            if action not in J12_SETTINGS and action not in {"mop_wash_mode", "start", "resume", "pause", "stop", "dock"}:
+            preference = action in (self.preferences or ())
+            if not preference and action not in J12_SETTINGS and action not in {
+                "mop_wash_mode", "start", "resume", "pause", "stop", "dock"
+            }:
                 raise ServiceValidationError("Unsupported J12 command")
             if self._write_lock.locked():
                 if action not in ("stop", "dock", "pause") or self._room_interrupt is None or self._room_interrupt.is_set():
                     raise ServiceValidationError("J12 command in progress")
                 self._room_interrupt.set()
             async with self._write_lock, self._poll_lock:
+                if preference:
+                    return await self._set_preference(action, value)
                 if action == "mop_wash_mode":
                     if self.mop_wash is None or value not in J12_WASH_PRESETS.values():
                         raise ServiceValidationError("Unsupported or unavailable mop wash preset")
@@ -221,6 +269,12 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                     elif delay:
                         await asyncio.sleep(delay)
                     try:
+                        if action == "fine_mopping":
+                            self.fine_mopping = reported = await self.client.fine_mopping()
+                            self.async_update_listeners()
+                            if reported == value:
+                                return True
+                            continue
                         if action == "mop_wash_mode":
                             reported = await self.client.mop_wash()
                             self.mop_wash = reported if reported in J12_WASH_PRESETS.values() else None
@@ -246,7 +300,10 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                             relocating = True
                             delays.extend([2] * 15)
                             deadline.reschedule(asyncio.get_running_loop().time() + 30)
-                    if setting:
+                    if self.client.j12 and action in (self.preferences or ()):
+                        if getattr(after, action) == value:
+                            return True
+                    elif setting:
                         reported = getattr(after, field)
                         _TIMING.debug("J12 %s requested=%s reported=%s", action, expected, reported)
                         if reported == expected:
@@ -259,6 +316,9 @@ class EurekaCoordinator(DataUpdateCoordinator[Status]):
                         return True
         except TimeoutError:
             pass
+        if action == "fine_mopping" and reported is None:
+            self.fine_mopping = None
+            self.async_update_listeners()
         if action == "mop_wash_mode" and reported is None:
             self.mop_wash = None
             self._wash_updated = 0.0

@@ -21,6 +21,7 @@ from custom_components.eureka_robot.protocol.status import decode_status
 from custom_components.eureka_robot.protocol.transport import _J12_GAP
 from custom_components.eureka_robot.rooms import RoomHistory
 from custom_components.eureka_robot.select import EurekaOrderPosition
+from custom_components.eureka_robot.entity import add_j12_preferences
 
 
 def status(mode, *, fan=2, water=2, work=18, task=0):
@@ -54,6 +55,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.data = decode_status(status(0))
         self.coordinator._rooms_updated = time.monotonic()
         self.coordinator._wash_updated = time.monotonic()
+        self.coordinator._settings_updated = time.monotonic()
 
     async def test_room_changes_and_reused_id_survive_restart(self):
         c = self.coordinator
@@ -336,6 +338,75 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         await c.set_room_order([9], repeats=1, restore_order=False)
         self.assertIsNone(c.pending_order)
         self.assertEqual(self.writes, [43, 43, 3])
+
+    async def test_delayed_preference_discovery_requires_a_valid_reading(self):
+        c = self.coordinator
+        self.entry.runtime_data = c
+        added = []
+        add_j12_preferences(self.entry, added.extend, ("fine_mopping", "carpet_boost"), str)
+        self.addCleanup(self.entry.async_on_unload.call_args.args[0])
+        self.assertEqual(added, [])
+        c.preferences = {"fine_mopping"}
+        c.async_update_listeners()
+        self.assertEqual(added, [])
+        c.fine_mopping = 2
+        c.async_update_listeners()
+        c.async_update_listeners()
+        self.assertEqual(added, ["fine_mopping"])
+
+    async def test_preference_writes_require_capability_and_idle_status(self):
+        c = self.coordinator
+        with self.assertRaisesRegex(HomeAssistantError, "Unsupported"):
+            await c.command("enhanced_avoidance", True)
+        c.preferences = {"enhanced_avoidance"}
+        self.replies = [status(0, task=1), status(0, work=5), status(0, task=255)]
+        for _ in range(3):
+            with self.assertRaisesRegex(HomeAssistantError, "docked and idle"):
+                await c.command("enhanced_avoidance", True)
+        self.assertEqual(self.writes, [])
+
+    async def test_fine_mopping_missing_ack_and_rejection(self):
+        c = self.coordinator
+        c.preferences = {"fine_mopping"}
+        deep = build_frame(bytes.fromhex("aa 01 aa 02"), 3)
+        daily = build_frame(bytes.fromhex("aa 01 aa 01"), 3)
+        self.replies = [status(0), deep, daily, status(0), daily]
+        await c.command("fine_mopping", 1)
+        self.assertEqual(c.fine_mopping, 1)
+        self.ack = build_frame(bytes.fromhex("aa 01 c9 01"))
+        with self.assertRaisesRegex(HomeAssistantError, "rejected"):
+            await c.command("fine_mopping", 2)
+        self.assertEqual(self.writes, [0xc9, 0xc9])
+        self.assertEqual(c.fine_mopping, 1)
+
+    async def test_skip_optional_preferences_during_task_and_clear_invalid_fine_mode(self):
+        c = self.coordinator
+        c._settings_updated = 0
+        self.replies = [status(0, work=5, task=1)]
+        await c.async_refresh()
+        self.assertEqual(self.requests, [1])
+        c.preferences = {"fine_mopping"}
+        c.fine_mopping = 2
+        self.replies = [status(0), build_frame(bytes.fromhex("aa 01 aa 00"), 3)]
+        with self.assertRaisesRegex(HomeAssistantError, "Cannot verify"):
+            await c.command("fine_mopping", 1)
+        self.assertIsNone(c.fine_mopping)
+        self.assertEqual(self.writes, [])
+
+    async def test_carpet_policy_verifies_both_flags_without_repeating_write(self):
+        c = self.coordinator
+        c.preferences = {"carpet_policy"}
+        def carpet(adaptive, always):
+            body = bytearray(status(0)[10:-1])
+            body[50], body[65] = adaptive, always
+            return build_frame(body, 3)
+        conflict = carpet(16, 4)
+        self.replies = [conflict, carpet(16, 0), conflict, carpet(0, 4)]
+        with self.assertRaisesRegex(HomeAssistantError, "conflicting"):
+            await c.command("carpet_policy", 0)
+        await c.command("carpet_policy", 35)
+        self.assertEqual(c.data.carpet_policy, 35)
+        self.assertEqual(self.payloads, [bytes.fromhex("9c 23 01")])
 
     async def test_wash_preset_without_ack_checks_all_fields(self):
         self.coordinator.mop_wash = (0, 14, 2, 24, 2)

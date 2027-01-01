@@ -1,4 +1,4 @@
-"""Decode offsets confirmed by the vendor's J15 control panel tables."""
+"""Decode shared status fields and model-specific cleaning preferences."""
 
 from dataclasses import dataclass
 
@@ -130,6 +130,10 @@ class Status:
     tray_clean_frequency: int | None = None
     auto_drying: bool | None = None
     smart_auto_empty: bool | None = None
+    enhanced_avoidance: bool | None = None
+    edge_cleaning: bool | None = None
+    crisscross: bool | None = None
+    carpet_policy: int | None = None
 
     @property
     def activity(self) -> str | None:
@@ -157,7 +161,7 @@ class Status:
         return self.activity in ("cleaning", "returning", "paused")
 
 
-def decode_status(frame: bytes) -> Status:
+def decode_status(frame: bytes, *, j12=False) -> Status:
     if (
         len(frame) < 49
         or frame[0] != 0xAA
@@ -169,6 +173,12 @@ def decode_status(frame: bytes) -> Status:
     ):
         raise EurekaProtocolError("Invalid status response")
     battery = frame[23]
+    flags = frame[66] if j12 and len(frame) > 67 else None
+    policy = None
+    if j12 and len(frame) > 76:
+        adaptive, always = bool(frame[60] & 16), bool(frame[75] & 4)
+        if not (adaptive and always):
+            policy = 7 if adaptive else 0x23 if always else 0
     return Status(
         frame[13],
         frame[46],
@@ -177,6 +187,10 @@ def decode_status(frame: bytes) -> Status:
         frame[20],
         volume=frame[21] if frame[21] <= 100 else None,
         carpet_boost=bool(frame[29]) if frame[29] in (0, 1) else None,
+        enhanced_avoidance=bool(flags & 32) if flags is not None else None,
+        edge_cleaning=bool(flags & 64) if flags is not None else None,
+        crisscross=bool(flags & 128) if flags is not None else None,
+        carpet_policy=policy,
         auto_empty_frequency=frame[38] if frame[38] in (0, 1, 3, 5) else None,
         tray_clean_frequency=frame[67] if len(frame) > 68 and frame[67] in (0, 1, 3, 5) else None,
         auto_drying=bool(frame[66] & 16) if len(frame) > 67 else None,

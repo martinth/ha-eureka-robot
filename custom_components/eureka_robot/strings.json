@@ -193,6 +193,8 @@
       }
     },
     "select": {
+      "fine_mopping": {"name": "Fine mopping", "state": {"daily": "Daily", "deep": "Deep"}},
+      "carpet_policy": {"name": "Carpet avoidance", "state": {"adaptive": "Adaptive", "always": "Always avoid", "never": "Never avoid"}},
       "order_position": {"name": "Room order {position}"},
       "mop_wash_mode": {
         "name": "Mop wash mode",
@@ -254,6 +256,9 @@
       }
     },
     "switch": {
+      "enhanced_avoidance": {"name": "Enhanced obstacle avoidance"},
+      "edge_cleaning": {"name": "Fine edge mopping"},
+      "crisscross": {"name": "Crisscross cleaning"},
       "carpet_boost": {
         "name": "Carpet boost"
       },

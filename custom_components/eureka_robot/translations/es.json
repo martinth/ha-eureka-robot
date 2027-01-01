@@ -193,6 +193,8 @@
       }
     },
     "select": {
+      "fine_mopping": {"name": "Fregado fino", "state": {"daily": "Diario", "deep": "Profundo"}},
+      "carpet_policy": {"name": "Evitar alfombras", "state": {"adaptive": "Adaptativo", "always": "Evitar siempre", "never": "No evitar"}},
       "order_position": {"name": "Orden de habitaciones {position}"},
       "mop_wash_mode": {
         "name": "Modo de lavado de mopas",
@@ -254,6 +256,9 @@
       }
     },
     "switch": {
+      "enhanced_avoidance": {"name": "Evasión mejorada de obstáculos"},
+      "edge_cleaning": {"name": "Fregado de bordes"},
+      "crisscross": {"name": "Limpieza cruzada"},
       "carpet_boost": {
         "name": "Refuerzo en alfombras"
       },

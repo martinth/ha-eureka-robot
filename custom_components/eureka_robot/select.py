@@ -4,7 +4,8 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 
-from .entity import EurekaEntity
+from .coordinator import PREFERENCE_VALUES
+from .entity import EurekaEntity, add_j12_preferences
 from .protocol.commands import CLEAN_MODES, DRYING_PROGRAMS, J12_WASH_PRESETS
 
 FREQUENCY_OPTIONS = {"off": 0, "every_clean": 1, "every_3_cleans": 3, "every_5_cleans": 5}
@@ -29,6 +30,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
     if not coordinator.client.j12:
         return
+    add_j12_preferences(entry, async_add_entities, PREFERENCE_VALUES,
+                        lambda key: EurekaPreferenceSelect(coordinator, entry, key, PREFERENCE_VALUES[key]))
     count = 0
 
     @callback
@@ -174,7 +177,9 @@ class EurekaPreferenceSelect(EurekaEntity, SelectEntity):
 
     @property
     def current_option(self):
-        if self.key == "drying_program":
+        if self.key == "fine_mopping":
+            value = self.coordinator.fine_mopping
+        elif self.key == "drying_program":
             value = self.coordinator.drying_program
         elif self.key == "mop_wash_mode":
             value = self.coordinator.mop_wash

@@ -1,9 +1,4 @@
-"""B8 commands reconstructed from the official J15 panel's encoder tables.
-
-Only the small operational subset is exposed. No reset, OTA or provisioning.
-Every exposed command, including pause (aa010105) and resume (aa010106), has
-been verified on a live J15 Pro Ultra over the local transport.
-"""
+"""B8 controls for J15 and J12. No reset, OTA or provisioning."""
 
 from .errors import EurekaCommandError
 from .frame import build_frame
@@ -12,6 +7,9 @@ FAN_LEVELS = {"off": 0, "soft": 1, "normal": 2, "high": 3, "low": 4, "max": 5}
 CLEAN_MODES = {"vacuum_and_mop": 0, "vacuum": 1, "mop": 2, "vacuum_then_mop": 3}
 DRYING_PROGRAMS = {"hot_2h": 5, "hot_3h": 6, "air_6h": 7}
 FREQUENCIES = (0, 1, 3, 5)
+FINE_MOPPING = {"daily": 1, "deep": 2}
+CARPET_POLICY = {"adaptive": 7, "always": 0x23, "never": 0}
+J12_SWITCHES = {"enhanced_avoidance": 0x15, "edge_cleaning": 0x16, "crisscross": 0x18}
 ACTION_BODIES = {
     "start": "aa010104",
     "resume": "aa010106",
@@ -44,6 +42,16 @@ def command_frame(action: str, value=None, *, j12=False) -> bytes:
         body = bytes((0xAA, 1, 0x93, value))
     elif j12 and action == "mop_wash_mode" and value in J12_WASH_PRESETS.values():
         body = bytes((0xAA, 1, 0x59, *value))
+    elif j12 and action == "fine_mopping" and type(value) is int and value in FINE_MOPPING.values():
+        body = bytes((0xAA, 1, 0xC9, 0, value))
+    elif j12 and action in J12_SWITCHES and type(value) is bool:
+        body = bytes((0xAA, 1, 0x9C, J12_SWITCHES[action], value))
+    elif j12 and action == "carpet_policy" and isinstance(value, tuple) and len(value) == 2:
+        old, new = value
+        if old == new or any(type(v) is not int or v not in CARPET_POLICY.values() for v in value):
+            raise EurekaCommandError("Invalid carpet policy transition")
+        # Enabling a policy clears its counterpart. Disable only the active flag.
+        body = bytes((0xAA, 1, 0x9C, new or old, bool(new)))
     elif (
         not j12 and action == "mop_wash"
         and isinstance(value, tuple)

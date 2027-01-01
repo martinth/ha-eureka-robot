@@ -2,7 +2,19 @@
 
 **Experimental J12 Ultra fork.** Add `https://github.com/martinth/ha-eureka-robot` as a custom integration repository in Marketplace. Install only one copy of `eureka_robot`. Select the exact model and enter optional local room labels during setup. Existing entries retain the J15 profile.
 
-Verify room assignments before automating and after remapping. Fan, water and general vacuum controls are experimental. Cloud maps, station commands and preference writes are excluded on J12. The upstream instructions below describe the J15.
+Verify room assignments before automating and after remapping. Fan, water and general vacuum controls are experimental. J12 uses local control only. Cloud maps and station actions are excluded on J12. The upstream instructions below describe the J15.
+
+### J12 Ultra: cleaning preferences
+
+Open the device page while the robot is docked and idle. Supported controls appear after the first valid reading. Changes are saved on the robot and checked locally. They do not start a job.
+
+- **Fine mopping**: Daily or Deep. This changes the mopping pattern. **Mop wash mode** controls how the station washes the pads.
+- **Crisscross cleaning** applies to two-pass jobs. Choose the pass count separately.
+- **Fine edge mopping** applies when mopping. **Enhanced obstacle avoidance** may cause the robot to skip narrow areas.
+- **Carpet avoidance**: Adaptive, Always avoid or Never avoid. **Carpet boost** adjusts suction on carpets independently. Conflicting avoidance flags disable the selector until the robot reports a consistent setting.
+
+The settings were verified by readback on a docked J12. Physical cleaning patterns and carpet behavior have not been tested.
+
 [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=eureka_robot)
 
 Control and monitor a **Eureka J15 Pro Ultra** from Home Assistant **over your local network**: no Eureka account, no cloud, no token. Includes a dashboard card.
@@ -300,6 +312,12 @@ data:
   rooms: [3, 7]
   repeats: 1
 ```
+
+### J12 Ultra: preferencias de limpieza
+
+Con el robot en reposo en la base, abre la página del dispositivo. Los controles compatibles aparecen tras la primera lectura válida. Los cambios se guardan y verifican localmente sin iniciar la limpieza.
+
+El fregado fino (diario o profundo) cambia el patrón de fregado. El lavado de las mopas se configura aparte. La limpieza cruzada se aplica a dos pasadas y no cambia su número. El fregado de bordes se aplica al fregar. La evasión mejorada de obstáculos puede omitir zonas estrechas. La opción de evitar alfombras (adaptativa, siempre o nunca) es independiente del refuerzo de succión. Se verificaron los ajustes en la base; el recorrido y el comportamiento sobre alfombras quedan pendientes de prueba.
 
 ### J12 Ultra: orden de limpieza
 

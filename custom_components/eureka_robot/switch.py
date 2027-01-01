@@ -1,11 +1,14 @@
 """Read-back-driven official cleaning and station preferences."""
 from homeassistant.components.switch import SwitchEntity
-from .entity import EurekaEntity
+from .entity import EurekaEntity, add_j12_preferences
+from .protocol.commands import J12_SWITCHES
 
 KEYS = ("carpet_boost", "auto_drying", "smart_auto_empty")
 
 async def async_setup_entry(hass, entry, async_add_entities):
     if entry.runtime_data.client.j12:
+        add_j12_preferences(entry, async_add_entities, (*J12_SWITCHES, "carpet_boost"),
+                            lambda key: EurekaPreferenceSwitch(entry.runtime_data, entry, key))
         return
     async_add_entities([EurekaPreferenceSwitch(entry.runtime_data, entry, key) for key in KEYS])
 

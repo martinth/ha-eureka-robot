@@ -18,7 +18,29 @@ class EurekaClient:
 
     async def status(self) -> Status:
         async with self._lock:
-            return decode_status(await self.transport.request(STATUS))
+            return decode_status(await self.transport.request(STATUS), j12=self.j12)
+
+    async def cleaning_preferences(self):
+        if not self.j12:
+            raise EurekaCommandError("J12 preferences only")
+        async with self._lock:
+            reply = await self.transport.request(build_frame(bytes.fromhex("aa0159"), 3))
+        if len(reply) < 22:
+            raise EurekaProtocolError("Short J12 capability response")
+        # The app gates the entire obstacle/edge settings page on byte 17 bit 0.
+        bits = {"carpet_boost": (14, 128), "edge_cleaning": (17, 1),
+                "enhanced_avoidance": (17, 1), "crisscross": (17, 128),
+                "fine_mopping": (19, 4), "carpet_policy": (20, 1)}
+        return {key for key, (offset, mask) in bits.items() if reply[offset] & mask}
+
+    async def fine_mopping(self):
+        if not self.j12:
+            raise EurekaCommandError("J12 preferences only")
+        async with self._lock:
+            reply = await self.transport.request(build_frame(bytes.fromhex("aa01aa"), 3))
+        if len(reply) < 15 or reply[13] not in (1, 2):
+            raise EurekaProtocolError("Unknown fine mopping mode")
+        return reply[13]
 
     async def rooms(self) -> dict[int, str]:
         async with self._lock:

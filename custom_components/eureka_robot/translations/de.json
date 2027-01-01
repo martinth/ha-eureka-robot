@@ -53,10 +53,18 @@
     }
   },
   "entity": {
+    "switch": {
+      "enhanced_avoidance": {"name": "Verbesserte Hindernisvermeidung"},
+      "edge_cleaning": {"name": "Gründliches Kantenwischen"},
+      "crisscross": {"name": "Kreuzreinigung"},
+      "carpet_boost": {"name": "Teppichverstärkung"}
+    },
     "sensor": {
       "selected_rooms": {"name": "Gespeicherte Raumreihenfolge"}
     },
     "select": {
+      "fine_mopping": {"name": "Feinwischen", "state": {"daily": "Täglich", "deep": "Gründlich"}},
+      "carpet_policy": {"name": "Teppichvermeidung", "state": {"adaptive": "Adaptiv", "always": "Immer vermeiden", "never": "Nie vermeiden"}},
       "order_position": {"name": "Raumreihenfolge {position}"},
       "mop_wash_mode": {
         "name": "Moppwaschmodus",
