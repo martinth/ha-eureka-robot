@@ -15,11 +15,8 @@ def add_j12_preferences(entry, async_add_entities, keys, factory):
 
     @callback
     def discover():
-        if coordinator.preferences is None:
-            return
-        pending.intersection_update(coordinator.preferences)
-        ready = [key for key in sorted(pending)
-                 if getattr(coordinator if key == "fine_mopping" else coordinator.data, key) is not None]
+        ready = [key for key in sorted(pending & coordinator.preferences)
+                 if coordinator.preference_value(key) is not None]
         if ready:
             pending.difference_update(ready)
             async_add_entities([factory(key) for key in ready])

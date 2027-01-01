@@ -6,10 +6,13 @@ from .frame import build_frame
 FAN_LEVELS = {"off": 0, "soft": 1, "normal": 2, "high": 3, "low": 4, "max": 5}
 CLEAN_MODES = {"vacuum_and_mop": 0, "vacuum": 1, "mop": 2, "vacuum_then_mop": 3}
 DRYING_PROGRAMS = {"hot_2h": 5, "hot_3h": 6, "air_6h": 7}
+J12_DRYING_PROGRAMS = {"hot_2h": 5, "hot_3h": 6, "energy_saving": 7}
+EMPTYING_MODES = {"quick": 1, "daily": 2, "deep": 3}
+FREQUENCY_OPTIONS = {"off": 0, "every_clean": 1, "every_3_cleans": 3, "every_5_cleans": 5}
 FREQUENCIES = (0, 1, 3, 5)
 FINE_MOPPING = {"daily": 1, "deep": 2}
 CARPET_POLICY = {"adaptive": 7, "always": 0x23, "never": 0}
-J12_SWITCHES = {"enhanced_avoidance": 0x15, "edge_cleaning": 0x16, "crisscross": 0x18}
+J12_SWITCHES = {"auto_drying": 0x14, "enhanced_avoidance": 0x15, "edge_cleaning": 0x16, "crisscross": 0x18}
 ACTION_BODIES = {
     "start": "aa010104",
     "resume": "aa010106",
@@ -62,11 +65,15 @@ def command_frame(action: str, value=None, *, j12=False) -> bytes:
         body = bytes((0xAA, 1, 0x59, *value))
     elif action == "carpet_boost" and type(value) is bool:
         body = bytes((0xAA, 1, 0x52, int(value)))
-    elif action in ("auto_drying", "smart_auto_empty") and type(value) is bool:
+    elif not j12 and action in ("auto_drying", "smart_auto_empty") and type(value) is bool:
         body = bytes((0xAA, 1, 0x9C, 4 if action == "auto_drying" else 51, int(value)))
     elif action in ("auto_empty_frequency", "tray_clean_frequency") and type(value) is int and value in FREQUENCIES:
         body = bytes((0xAA, 1, 0x56, 1 if action == "auto_empty_frequency" else 2, value))
-    elif action == "drying_program" and isinstance(value, str) and value in DRYING_PROGRAMS:
+    elif j12 and action == "emptying_mode" and type(value) is int and value in EMPTYING_MODES.values():
+        body = bytes((0xAA, 1, 0xC7, value))
+    elif j12 and action == "drying_program" and type(value) is int and value in J12_DRYING_PROGRAMS.values():
+        body = bytes((0xAA, 1, 0x9B, value))
+    elif not j12 and action == "drying_program" and isinstance(value, str) and value in DRYING_PROGRAMS:
         body = bytes((0xAA, 1, 0x9B, DRYING_PROGRAMS[value]))
     elif action == "fan" and value in FAN_LEVELS:
         body = bytes((0xAA, 1, 0x50, FAN_LEVELS[value]))

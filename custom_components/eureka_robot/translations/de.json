@@ -54,6 +54,7 @@
   },
   "entity": {
     "switch": {
+      "auto_drying": {"name": "Automatische Trocknung"},
       "enhanced_avoidance": {"name": "Verbesserte Hindernisvermeidung"},
       "edge_cleaning": {"name": "Gründliches Kantenwischen"},
       "crisscross": {"name": "Kreuzreinigung"},
@@ -63,6 +64,9 @@
       "selected_rooms": {"name": "Gespeicherte Raumreihenfolge"}
     },
     "select": {
+      "j12_auto_empty_frequency": {"name": "Automatische Entleerung", "state": {"off": "Nie", "every_clean": "Nach jeder Reinigung", "every_3_cleans": "Alle 3 Reinigungen", "every_5_cleans": "Alle 5 Reinigungen"}},
+      "emptying_mode": {"name": "Absaugmodus", "state": {"quick": "Schnell", "daily": "Täglich", "deep": "Tief"}},
+      "drying_program": {"name": "Trocknungsprogramm", "state": {"hot_2h": "Warmluft · 2 Stunden", "hot_3h": "Warmluft · 3 Stunden", "energy_saving": "Energiesparend · unbeheizte Luft", "air_6h": "Lufttrocknung · 6 Stunden"}},
       "fine_mopping": {"name": "Feinwischen", "state": {"daily": "Täglich", "deep": "Gründlich"}},
       "carpet_policy": {"name": "Teppichvermeidung", "state": {"adaptive": "Adaptiv", "always": "Immer vermeiden", "never": "Nie vermeiden"}},
       "order_position": {"name": "Raumreihenfolge {position}"},

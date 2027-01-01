@@ -193,6 +193,8 @@
       }
     },
     "select": {
+      "j12_auto_empty_frequency": {"name": "Frecuencia de vaciado automático", "state": {"off": "Nunca", "every_clean": "Después de cada limpieza", "every_3_cleans": "Cada 3 limpiezas", "every_5_cleans": "Cada 5 limpiezas"}},
+      "emptying_mode": {"name": "Modo de vaciado", "state": {"quick": "Rápido", "daily": "Diario", "deep": "Profundo"}},
       "fine_mopping": {"name": "Fregado fino", "state": {"daily": "Diario", "deep": "Profundo"}},
       "carpet_policy": {"name": "Evitar alfombras", "state": {"adaptive": "Adaptativo", "always": "Evitar siempre", "never": "No evitar"}},
       "order_position": {"name": "Orden de habitaciones {position}"},
@@ -234,11 +236,12 @@
         }
       },
       "drying_program": {
-        "name": "Drying program",
+        "name": "Programa de secado",
         "state": {
-          "hot_2h": "Hot air · 2 hours",
-          "hot_3h": "Hot air · 3 hours",
-          "air_6h": "Air drying · 6 hours"
+          "hot_2h": "Aire caliente · 2 horas",
+          "hot_3h": "Aire caliente · 3 horas",
+          "air_6h": "Secado al aire · 6 horas",
+          "energy_saving": "Ahorro de energía · sin calefacción"
         }
       },
       "mop_wash_area": {

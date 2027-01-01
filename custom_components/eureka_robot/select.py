@@ -6,9 +6,8 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .coordinator import PREFERENCE_VALUES
 from .entity import EurekaEntity, add_j12_preferences
-from .protocol.commands import CLEAN_MODES, DRYING_PROGRAMS, J12_WASH_PRESETS
+from .protocol.commands import CLEAN_MODES, DRYING_PROGRAMS, J12_WASH_PRESETS, FREQUENCY_OPTIONS
 
-FREQUENCY_OPTIONS = {"off": 0, "every_clean": 1, "every_3_cleans": 3, "every_5_cleans": 5}
 MOP_WASH_OPTIONS = {"every_10_m2": 10, "every_12_m2": 12, "every_15_m2": 15}
 PREFERENCES = {"mop_wash_area": MOP_WASH_OPTIONS, "auto_empty_frequency": FREQUENCY_OPTIONS, "tray_clean_frequency": FREQUENCY_OPTIONS, "drying_program": {key: key for key in DRYING_PROGRAMS}}
 
@@ -173,6 +172,8 @@ class EurekaPreferenceSelect(EurekaEntity, SelectEntity):
         self.key = key
         self._attr_translation_key = key
         self._values = options
+        if coordinator.client.j12 and key == "auto_empty_frequency":
+            self._attr_translation_key = "j12_auto_empty_frequency"
         self._attr_options = list(options)
 
     @property

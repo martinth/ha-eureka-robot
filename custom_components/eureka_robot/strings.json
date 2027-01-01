@@ -193,6 +193,8 @@
       }
     },
     "select": {
+      "j12_auto_empty_frequency": {"name": "Automatic emptying frequency", "state": {"off": "Never", "every_clean": "After every cleaning", "every_3_cleans": "Every 3 cleanings", "every_5_cleans": "Every 5 cleanings"}},
+      "emptying_mode": {"name": "Dust emptying preset", "state": {"quick": "Quick", "daily": "Daily", "deep": "Deep"}},
       "fine_mopping": {"name": "Fine mopping", "state": {"daily": "Daily", "deep": "Deep"}},
       "carpet_policy": {"name": "Carpet avoidance", "state": {"adaptive": "Adaptive", "always": "Always avoid", "never": "Never avoid"}},
       "order_position": {"name": "Room order {position}"},
@@ -238,7 +240,8 @@
         "state": {
           "hot_2h": "Hot air · 2 hours",
           "hot_3h": "Hot air · 3 hours",
-          "air_6h": "Air drying · 6 hours"
+          "air_6h": "Air drying · 6 hours",
+          "energy_saving": "Energy saving · unheated air"
         }
       },
       "mop_wash_area": {

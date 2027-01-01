@@ -134,6 +134,7 @@ class Status:
     edge_cleaning: bool | None = None
     crisscross: bool | None = None
     carpet_policy: int | None = None
+    emptying_mode: int | None = None
 
     @property
     def activity(self) -> str | None:
@@ -192,6 +193,7 @@ def decode_status(frame: bytes, *, j12=False) -> Status:
         crisscross=bool(flags & 128) if flags is not None else None,
         carpet_policy=policy,
         auto_empty_frequency=frame[38] if frame[38] in (0, 1, 3, 5) else None,
+        emptying_mode=frame[69] if j12 and len(frame) > 70 and frame[69] in (1, 2, 3) else None,
         tray_clean_frequency=frame[67] if len(frame) > 68 and frame[67] in (0, 1, 3, 5) else None,
         auto_drying=bool(frame[66] & 16) if len(frame) > 67 else None,
         smart_auto_empty=bool(frame[80] & 2) if len(frame) > 81 else None,
@@ -249,10 +251,12 @@ def decode_mop_wash(frame: bytes) -> tuple[int, ...]:
     return tuple(frame[13:18])
 
 
-def decode_drying_program(frame: bytes) -> str | None:
+def decode_drying_program(frame: bytes, *, j12=False) -> str | int | None:
     """Read the existing program without assuming a default for unknown modes."""
     if (len(frame) < 15 or frame[0] != 0xAA or frame[1] + 1 != len(frame)
         or frame[2] != 0xB8 or frame[9] != 3 or frame[10:13] != b"\xaa\x01\x94"
         or sum(frame[1:]) & 255):
         raise EurekaProtocolError("Invalid drying settings response")
+    if j12:
+        return frame[13] if frame[13] in (5, 6, 7) else None
     return {5: "hot_2h", 6: "hot_3h", 7: "air_6h"}.get(frame[13])

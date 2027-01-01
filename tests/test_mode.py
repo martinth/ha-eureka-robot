@@ -35,6 +35,12 @@ def status(mode, *, fan=2, water=2, work=18, task=0):
 MAP = build_frame(bytes.fromhex("aa 01 20 01 02 01 04 01 00"), 3)
 
 
+def station(drying=True, frequency=1, preset=2, state=8):
+    body = bytearray(status(0)[10:-1])
+    body[28], body[36], body[56], body[59] = frequency, state, int(drying) << 4, preset
+    return build_frame(body, 3)
+
+
 class ModeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         config = self.enterContext(tempfile.TemporaryDirectory())
@@ -338,6 +344,76 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         await c.set_room_order([9], repeats=1, restore_order=False)
         self.assertIsNone(c.pending_order)
         self.assertEqual(self.writes, [43, 43, 3])
+
+    async def test_station_discovery_needs_valid_status_but_dust_has_no_capability_bit(self):
+        c = self.coordinator
+        c._settings_updated = 0
+        self.replies = [station(preset=0), build_frame(bytes.fromhex("aa 01 59 00"), 3), station()]
+        await c.async_refresh()
+        self.assertEqual(c.preferences, set())
+        await c.async_refresh()
+        self.assertEqual(c.preferences, {"auto_empty_frequency", "emptying_mode"})
+        with self.assertRaisesRegex(HomeAssistantError, "Unsupported"):
+            await c.command("auto_drying", False)
+        self.assertEqual(self.writes, [])
+
+    async def test_j12_drying_missing_ack_requires_program_and_switch(self):
+        c = self.coordinator
+        c.preferences = {"auto_drying", "drying_program"}
+        hot = build_frame(bytes.fromhex("aa 01 94 06"), 3)
+        cold = build_frame(bytes.fromhex("aa 01 94 07"), 3)
+        self.replies = [station(), hot, station(False), cold, station(False), hot]
+        await c.command("auto_drying", False)
+        self.assertEqual(self.payloads, [bytes.fromhex("9c 14 00")])
+        self.assertEqual(c.drying_program, 6)
+        self.assertFalse(c.data.auto_drying)
+        self.replies = [station(), hot, station(), cold]
+        await c.command("drying_program", 7)
+        self.assertEqual(self.writes, [0x9c, 0x9b])
+        self.assertEqual(c.drying_program, 7)
+
+    async def test_j12_drying_failed_readback_preserves_fresh_toggle(self):
+        c = self.coordinator
+        c.preferences = {"auto_drying", "drying_program"}
+        self.replies = [station(), build_frame(bytes.fromhex("aa 01 94 05"), 3)]
+        self.replies += [station(False), build_frame(bytes.fromhex("aa 01 94"), 3)] * 4
+        with self.assertRaisesRegex(HomeAssistantError, "unconfirmed"):
+            await c.command("auto_drying", False)
+        self.assertFalse(c.data.auto_drying)
+        self.assertIsNone(c.drying_program)
+        self.assertEqual(self.writes, [0x9c])
+
+    async def test_emptying_guard_and_rejection(self):
+        c = self.coordinator
+        c.preferences = {"auto_empty_frequency", "emptying_mode"}
+        self.replies = [station(state=10), station(state=4), station(preset=0), station()]
+        for _ in range(3):
+            with self.assertRaises(HomeAssistantError):
+                await c.command("auto_empty_frequency", 3)
+        self.assertEqual(self.writes, [])
+        self.ack = build_frame(bytes.fromhex("aa 01 c7 01"))
+        with self.assertRaisesRegex(HomeAssistantError, "rejected"):
+            await c.command("emptying_mode", 3)
+        self.assertEqual(self.writes, [0xc7])
+
+    async def test_j12_emptying_frequency_without_ack_keeps_preset(self):
+        c = self.coordinator
+        c.preferences = {"auto_empty_frequency", "emptying_mode"}
+        self.replies = [station(preset=3), station(frequency=0, preset=3)]
+        await c.command("auto_empty_frequency", 0)
+        self.assertEqual(self.payloads, [bytes.fromhex("56 01 00")])
+        self.assertEqual(c.data.auto_empty_frequency, 0)
+        self.assertEqual(c.data.emptying_mode, 3)
+
+    async def test_drying_invalid_program_blocks_switch(self):
+        c = self.coordinator
+        c.preferences = {"auto_drying", "drying_program"}
+        c.drying_program = 5
+        self.replies = [station(), build_frame(bytes.fromhex("aa 01 94 ff"), 3)]
+        with self.assertRaisesRegex(HomeAssistantError, "Unknown J12 drying"):
+            await c.command("auto_drying", False)
+        self.assertIsNone(c.drying_program)
+        self.assertEqual(self.writes, [])
 
     async def test_delayed_preference_discovery_requires_a_valid_reading(self):
         c = self.coordinator
